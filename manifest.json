@@ -1,0 +1,18 @@
+{
+  "name": "FinVault — Личный и корпоративный учёт",
+  "short_name": "FinVault",
+  "description": "Единый зашифрованный финансовый учёт с синхронизацией через Dropbox",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='110' fill='%230f172a'/%3E%3Cpath d='M256 100 L386 155 V255 C386 335 330 400 256 426 C182 400 126 335 126 255 V155 Z' fill='%232563eb'/%3E%3Ctext x='256' y='296' font-family='Arial,sans-serif' font-size='155' font-weight='700' text-anchor='middle' fill='%23ffffff'%3E%E2%82%BD%3C/text%3E%3C/svg%3E",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

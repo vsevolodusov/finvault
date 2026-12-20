@@ -1,0 +1,3109 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="theme-color" content="#0f172a">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src https://api.dropboxapi.com https://content.dropboxapi.com https://www.cbr-xml-daily.ru; img-src 'self' data:; base-uri 'none'; form-action 'none';">
+<link rel="manifest" href="./manifest.json">
+<title>FinVault — Единый финансовый учёт</title>
+<style>
+:root{--bg:#f1f5f9;--surf:#fff;--alt:#f8fafc;--brd:#e2e8f0;--txt:#0f172a;--mut:#64748b;--pri:#2563eb;--pri2:#1d4ed8;--pris:#eff6ff;--grn:#059669;--grns:#ecfdf5;--red:#dc2626;--reds:#fef2f2;--amb:#d97706;--ambs:#fffbeb;--sh:0 1px 3px rgba(15,23,42,.08);--r:12px;--rs:8px}
+[data-theme="dark"]{--bg:#0b1120;--surf:#111827;--alt:#1e293b;--brd:#273549;--txt:#f1f5f9;--mut:#94a3b8;--pri:#3b82f6;--pri2:#60a5fa;--pris:rgba(59,130,246,.16);--grn:#10b981;--grns:rgba(16,185,129,.15);--red:#f87171;--reds:rgba(248,113,113,.15);--amb:#fbbf24;--ambs:rgba(251,191,36,.15);--sh:0 2px 6px rgba(0,0,0,.35)}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--txt);font-size:14px;line-height:1.45;min-height:100vh}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer;border:none;background:none}
+.hidden{display:none!important}
+.money{font-variant-numeric:tabular-nums;white-space:nowrap}
+.privacy-blur .money{filter:blur(6px);user-select:none}
+.pos{color:var(--grn)}.neg{color:var(--red)}.mut{color:var(--mut)}.b{font-weight:700}.tr{text-align:right}
+#lockScreen{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:18px;background:linear-gradient(135deg,#0f172a,#1e293b 55%,#172554);color:#f8fafc}
+.lock-box{width:100%;max-width:440px;background:rgba(15,23,42,.93);border:1px solid rgba(148,163,184,.22);border-radius:18px;padding:26px 22px;box-shadow:0 20px 50px rgba(0,0,0,.45)}
+.lock-top{display:flex;align-items:center;gap:12px;margin-bottom:18px}
+.lock-ico{width:44px;height:44px;border-radius:12px;background:#2563eb;display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:800;color:#fff}
+.lock-box label{display:block;font-size:12px;color:#cbd5e1;margin-bottom:5px;font-weight:600}
+.lock-box input[type=password],.lock-box input[type=text]{width:100%;padding:10px 12px;border-radius:10px;background:#1e293b;border:1px solid #334155;color:#fff;outline:none}
+.lock-box input:focus{border-color:#3b82f6}
+.lstat{margin-top:10px;padding:9px 12px;border-radius:8px;font-size:12.5px;background:rgba(59,130,246,.16);color:#bfdbfe;border:1px solid rgba(59,130,246,.3)}
+.lstat.err{background:rgba(220,38,38,.2);color:#fecaca;border-color:rgba(248,113,113,.35)}
+.lstat.ok{background:rgba(16,185,129,.2);color:#a7f3d0;border-color:rgba(16,185,129,.35)}
+.sbar{height:5px;border-radius:99px;background:#334155;margin-top:6px;overflow:hidden}
+.sfill{height:100%;width:0;transition:width .2s}
+.ldiv{display:flex;align-items:center;gap:8px;margin:14px 0;color:#64748b;font-size:11.5px}
+.ldiv:before,.ldiv:after{content:"";flex:1;height:1px;background:#334155}
+.pills{display:flex;flex-wrap:wrap;gap:6px;margin-top:14px}
+.pill{font-size:11px;padding:3px 8px;border-radius:99px;background:rgba(148,163,184,.12);color:#cbd5e1;border:1px solid rgba(148,163,184,.2)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:8px 13px;border-radius:var(--rs);font-weight:600;font-size:13px;border:1px solid transparent;white-space:nowrap}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.btn-pri{background:var(--pri);color:#fff}.btn-pri:hover:not(:disabled){background:var(--pri2)}
+.btn-ok{background:var(--grn);color:#fff}.btn-err{background:var(--red);color:#fff}
+.btn-out{background:var(--surf);border-color:var(--brd);color:var(--txt)}.btn-out:hover:not(:disabled){background:var(--alt)}
+.btn-lout{background:rgba(255,255,255,.07);border:1px solid rgba(148,163,184,.28);color:#e2e8f0}
+.btn-sm{padding:5px 9px;font-size:12px}.btn-xs{padding:3px 7px;font-size:11.5px}.btn-bl{width:100%}
+#appShell{display:flex;flex-direction:column;min-height:100vh}
+.topbar{position:sticky;top:0;z-index:40;height:52px;padding:0 12px;background:var(--surf);border-bottom:1px solid var(--brd);display:flex;align-items:center;justify-content:space-between;gap:8px}
+.brand{display:flex;align-items:center;gap:8px;font-weight:800;font-size:16px}
+.bdot{width:28px;height:28px;border-radius:8px;background:var(--pri);color:#fff;display:flex;align-items:center;justify-content:center;font-size:14px}
+.tact{display:flex;align-items:center;gap:6px}
+.spill{display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:99px;font-size:12px;font-weight:600;background:var(--alt);border:1px solid var(--brd);color:var(--mut)}
+.spill.synced{color:var(--grn);border-color:rgba(5,150,105,.35);background:var(--grns)}
+.spill.dirty{color:var(--amb);border-color:rgba(217,119,6,.35);background:var(--ambs)}
+.spill.error{color:var(--red);border-color:rgba(220,38,38,.35);background:var(--reds)}
+.ibtn{width:34px;height:34px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;font-size:15px;background:var(--alt);border:1px solid var(--brd)}
+.ibtn.active{background:var(--pris);border-color:var(--pri);color:var(--pri)}
+.layout{display:flex;flex:1;max-width:1440px;width:100%;margin:0 auto}
+.sidebar{width:215px;flex-shrink:0;padding:12px 10px;border-right:1px solid var(--brd);background:var(--surf);display:flex;flex-direction:column;gap:4px}
+.nitem{display:flex;align-items:center;gap:9px;padding:9px 11px;border-radius:9px;font-weight:600;font-size:13.5px;color:var(--mut);text-align:left}
+.nitem:hover{background:var(--alt);color:var(--txt)}.nitem.active{background:var(--pris);color:var(--pri)}
+.main{flex:1;padding:15px;min-width:0;padding-bottom:84px}
+.bnav{display:none;position:fixed;left:0;right:0;bottom:0;z-index:45;background:var(--surf);border-top:1px solid var(--brd);padding:5px 4px env(safe-area-inset-bottom,6px);justify-content:space-around}
+.bitem{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;padding:4px 2px;font-size:10.5px;font-weight:600;color:var(--mut)}
+.bitem.active{color:var(--pri)}.bitem span:first-child{font-size:18px;line-height:1.1}
+.phead{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px}
+.ptitle{font-size:19px;font-weight:800}.tbar{display:flex;flex-wrap:wrap;align-items:center;gap:7px}
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:11px;margin-bottom:13px}
+.kpi{background:var(--surf);border:1px solid var(--brd);border-radius:var(--r);padding:12px 14px;box-shadow:var(--sh)}
+.kpi.hi{border-color:var(--pri);background:linear-gradient(135deg,var(--surf),var(--pris))}
+.klbl{font-size:11px;color:var(--mut);font-weight:700;text-transform:uppercase;letter-spacing:.03em}
+.kval{font-size:19px;font-weight:800;margin-top:4px}.ksub{font-size:11.5px;color:var(--mut);margin-top:2px}
+.card{background:var(--surf);border:1px solid var(--brd);border-radius:var(--r);padding:14px 15px;box-shadow:var(--sh);margin-bottom:13px}
+.chead{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
+.ctitle{font-size:15px;font-weight:700}
+.g2{display:grid;grid-template-columns:1fr 1fr;gap:13px}.g3{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.inp{padding:8px 10px;border-radius:var(--rs);border:1px solid var(--brd);background:var(--surf);color:var(--txt);outline:none;min-width:0}
+.inp:focus{border-color:var(--pri)}
+.fld{margin-bottom:10px}.fld label{display:block;font-size:12px;font-weight:600;color:var(--mut);margin-bottom:4px}.fld .inp{width:100%}
+.frow{display:grid;grid-template-columns:1fr 1fr;gap:9px}
+.chk{display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:8px;background:var(--alt);border:1px solid var(--brd);font-size:13px;cursor:pointer;margin-bottom:6px}
+.chk input{width:16px;height:16px;accent-color:var(--pri)}
+.chint{font-size:11.5px;color:var(--pri);margin-top:3px;font-weight:600;min-height:15px}
+.twrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{padding:7px 8px;border-bottom:1px solid var(--brd);text-align:left}
+th{font-size:11.5px;font-weight:700;color:var(--mut);background:var(--alt);white-space:nowrap}
+tr:hover td{background:var(--alt)}.settled td{background:var(--grns)}
+.bdg{display:inline-block;padding:2px 7px;border-radius:99px;font-size:11px;font-weight:600;background:var(--alt);border:1px solid var(--brd)}
+.bdg-g{background:var(--grns);color:var(--grn);border-color:rgba(5,150,105,.25)}
+.bdg-r{background:var(--reds);color:var(--red);border-color:rgba(220,38,38,.25)}
+.bdg-b{background:var(--pris);color:var(--pri);border-color:rgba(37,99,235,.25)}
+.cedit{cursor:pointer;border-radius:4px;padding:2px 4px}.cedit:hover{background:var(--pris)}
+.mstrip{display:flex;gap:5px;overflow-x:auto;padding-bottom:6px;margin-bottom:11px}
+.mchip{padding:6px 11px;border-radius:99px;font-size:12.5px;font-weight:600;background:var(--surf);border:1px solid var(--brd);color:var(--mut);flex-shrink:0}
+.mchip.active{background:var(--pri);color:#fff;border-color:var(--pri)}
+.mbg{position:fixed;inset:0;z-index:80;background:rgba(15,23,42,.62);display:flex;align-items:center;justify-content:center;padding:12px;backdrop-filter:blur(2px)}
+.mbox{width:100%;max-width:520px;max-height:90vh;overflow-y:auto;background:var(--surf);border:1px solid var(--brd);border-radius:14px;padding:17px 19px;box-shadow:0 12px 30px rgba(0,0,0,.25)}
+.mhead{display:flex;align-items:center;justify-content:space-between;margin-bottom:13px}.mtitle{font-size:16px;font-weight:700}
+.mfoot{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
+.pgrid{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:9px}
+.pbtn{padding:6px 9px;border-radius:8px;font-size:12px;font-weight:600;background:var(--alt);border:1px solid var(--brd)}
+.pbtn:hover,.pbtn.active{background:var(--pris);border-color:var(--pri);color:var(--pri)}
+#toastHost{position:fixed;right:14px;bottom:70px;z-index:95;display:flex;flex-direction:column;gap:7px;max-width:340px}
+.toast{padding:9px 13px;border-radius:9px;font-size:13px;font-weight:600;background:#0f172a;color:#fff;border-left:4px solid var(--pri);box-shadow:0 6px 20px rgba(0,0,0,.25)}
+.toast.ok{border-left-color:var(--grn)}.toast.err{border-left-color:var(--red)}.toast.warn{border-left-color:var(--amb)}
+@media(max-width:900px){.kpis{grid-template-columns:repeat(2,1fr)}.g2,.g3{grid-template-columns:1fr}}
+@media(max-width:768px){.sidebar{display:none}.bnav{display:flex}.main{padding:11px 9px 78px}.kval{font-size:16.5px}.btxt{display:none}.frow{grid-template-columns:1fr}th,td{padding:6px 5px;font-size:12px}}
+</style>
+</head>
+<body>
+<div id="lockScreen">
+  <div class="lock-box">
+    <div class="lock-top">
+      <div class="lock-ico">₽</div>
+      <div><div style="font-size:20px;font-weight:800">FinVault</div><div style="font-size:12px;color:#94a3b8">Единая зашифрованная база • AES-256-GCM</div></div>
+    </div>
+    <div id="unlockView" class="hidden">
+      <div class="fld"><label for="unlockPass">Мастер-пароль</label><input id="unlockPass" type="password" autocomplete="current-password" placeholder="Введите пароль от базы"></div>
+      <button id="btnUnlock" class="btn btn-pri btn-bl">🔓 Разблокировать</button>
+      <div id="unlockStatus" class="lstat hidden"></div>
+      <div class="ldiv">облако или файл</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button id="btnLockSyncDbox" class="btn btn-lout btn-sm" style="flex:1">☁️ Загрузить из Dropbox</button>
+        <button id="btnLockLoadFile" class="btn btn-lout btn-sm" style="flex:1">📂 Открыть файл</button>
+      </div>
+      <button id="btnPanicWipeLock" class="btn btn-sm btn-bl" style="margin-top:10px;color:#fca5a5;background:rgba(220,38,38,.12);border:1px solid rgba(248,113,113,.25)">🧹 Стереть локальный кэш с устройства</button>
+    </div>
+    <div id="setupView" class="hidden">
+      <div class="lstat" style="margin-top:0;margin-bottom:13px">Локальная база не найдена. Загрузите <code>finance_db_migrated.json</code>, откройте зашифрованный файл, подключите Dropbox или начните пустую базу.</div>
+      <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:13px">
+        <button id="btnSetupImportJson" class="btn btn-pri btn-bl">📥 Импорт finance_db_migrated.json</button>
+        <button id="btnSetupImportEnc" class="btn btn-lout btn-bl">🔐 Открыть зашифрованный (.enc.json)</button>
+        <button id="btnSetupDropbox" class="btn btn-lout btn-bl">☁️ Подключить Dropbox и скачать базу</button>
+        <button id="btnSetupEmpty" class="btn btn-lout btn-sm btn-bl">✨ Создать пустую базу</button>
+      </div>
+      <div id="setupPassBlock" class="hidden">
+        <div id="setupFileBadge" class="lstat ok" style="margin-bottom:10px"></div>
+        <div class="fld">
+          <label for="setupPass1">Задайте мастер-пароль (мин. 8 символов)</label>
+          <input id="setupPass1" type="password" autocomplete="new-password" placeholder="Буквы, цифры, спецсимволы">
+          <div class="sbar"><div id="strengthFill" class="sfill"></div></div>
+          <div id="strengthText" style="font-size:11.5px;color:#94a3b8;margin-top:3px"></div>
+        </div>
+        <div class="fld"><label for="setupPass2">Повторите пароль</label><input id="setupPass2" type="password" autocomplete="new-password" placeholder="Повторите мастер-пароль"></div>
+        <button id="btnSetupFinish" class="btn btn-ok btn-bl">🛡 Зашифровать и открыть</button>
+        <div id="setupErr" class="lstat err hidden"></div>
+      </div>
+    </div>
+    <div class="pills">
+      <span class="pill">PBKDF2 600k</span><span class="pill">AES-256-GCM</span><span class="pill">Анти-брутфорс</span><span class="pill">Автоблокировка</span><span class="pill">Dropbox PKCE</span>
+    </div>
+  </div>
+</div>
+<input type="file" id="hiddenFileInput" accept=".json" class="hidden">
+<div id="appShell" class="hidden">
+  <header class="topbar">
+    <div class="brand"><div class="bdot">₽</div><span class="btxt">FinVault</span></div>
+    <div class="tact">
+      <button id="btnSyncPill" class="spill" title="Синхронизация Dropbox"><span id="syncDot">☁️</span><span id="syncText">Локально</span></button>
+      <button id="btnPrivacy" class="ibtn" title="Скрыть суммы">👁</button>
+      <button id="btnTheme" class="ibtn" title="Тема">🌙</button>
+      <button id="btnLockNow" class="ibtn" title="Заблокировать">🔒</button>
+      <button id="btnSettingsTop" class="ibtn" title="Настройки">⚙️</button>
+    </div>
+  </header>
+  <div class="layout">
+    <nav class="sidebar" id="sidebarNav">
+      <button class="nitem active" data-tab="budget">📊 Бюджет</button>
+      <button class="nitem" data-tab="incomes">💰 Доходы</button>
+      <button class="nitem" data-tab="kub">🔐 Сейф КУБ</button>
+      <button class="nitem" data-tab="firm">🏢 Через фирму</button>
+      <button class="nitem" data-tab="car">🚗 Авто (KIA)</button>
+      <button class="nitem" data-tab="savings">🏦 Накопления</button>
+      <div style="flex:1"></div>
+      <button class="nitem" data-tab="settings">⚙️ Настройки</button>
+    </nav>
+    <main class="main" id="mainView"></main>
+  </div>
+  <nav class="bnav" id="bottomNav">
+    <button class="bitem active" data-tab="budget"><span>📊</span><span>Бюджет</span></button>
+    <button class="bitem" data-tab="incomes"><span>💰</span><span>Доходы</span></button>
+    <button class="bitem" data-tab="kub"><span>🔐</span><span>КУБ</span></button>
+    <button class="bitem" data-tab="firm"><span>🏢</span><span>Фирма</span></button>
+    <button class="bitem" data-tab="car"><span>🚗</span><span>Авто</span></button>
+    <button class="bitem" data-tab="savings"><span>🏦</span><span>Капитал</span></button>
+  </nav>
+</div>
+<div id="modalHost"></div>
+<div id="toastHost"></div>
+
+<script>
+(() => {
+'use strict';
+
+/* ==================== CONSTANTS & STATE ==================== */
+const MONTHS_RU = ['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'];
+const VAULT_FILE = '/finance_vault.enc.json';
+const BACKUP_DIR = '/backups';
+const KDF_ITERS = 600000;
+const LOCKOUT_STEPS_SEC = [0, 0, 0, 30, 120, 600, 1800];
+
+const STATE = {
+  db: null,
+  cryptoKey: null,
+  saltB64: null,
+  envelope: null,
+  tab: 'budget',
+  budgetYear: '2026',
+  budgetMonth: 12,
+  incomeYear: '2026',
+  kubYear: 'all',
+  kubCat: 'all',
+  kubSearch: '',
+  firmFilter: 'all',
+  firmSearch: '',
+  carFilter: 'all',
+  carSearch: '',
+  dirty: false,
+  privacy: false,
+  syncing: false,
+  rev: null,
+  dboxToken: null,
+  dboxRefresh: null,
+  dboxExpiry: 0,
+  dboxAppKey: localStorage.getItem('fv_dbox_appkey') || '',
+  autoSync: localStorage.getItem('fv_autosync') !== '0',
+  lockMins: Number(localStorage.getItem('fv_lock_mins') || 10),
+  lockOnHide: localStorage.getItem('fv_lock_hide') !== '0',
+  lastActivity: Date.now(),
+  hiddenAt: 0,
+  pendingImportDb: null,
+  localFileHandle: null,
+  isOnline: navigator.onLine !== false
+};
+
+/* ==================== UTILITIES ==================== */
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s == null ? '' : s)
+  .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+const genId = (p='id') => p + '_' + Array.from(crypto.getRandomValues(new Uint8Array(6)), b => b.toString(16).padStart(2,'0')).join('');
+const numFmt = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const intFmt = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 });
+const fmtRub = (v) => numFmt.format(Number(v) || 0) + ' ₽';
+const fmtNum = (v) => numFmt.format(Number(v) || 0);
+const fmtInt = (v) => intFmt.format(Number(v) || 0);
+const round2 = (v) => Math.round((Number(v) + Number.EPSILON) * 100) / 100;
+const todayIso = () => new Date().toISOString().slice(0, 10);
+
+function toast(msg, type='ok') {
+  const host = $('toastHost');
+  const el = document.createElement('div');
+  el.className = 'toast ' + type;
+  el.textContent = msg;
+  host.appendChild(el);
+  setTimeout(() => { el.style.opacity = '0'; setTimeout(() => el.remove(), 250); }, 3400);
+}
+
+/* Safe Arithmetic Parser (no eval / no Function) */
+function safeEvalMath(input) {
+  let s = String(input == null ? '' : input).trim();
+  if (!s) return { ok: true, value: 0, expr: '' };
+  if (s.startsWith('=')) s = s.slice(1).trim();
+  s = s.replace(/\s+/g, '').replace(/,/g, '.');
+  if (!/^[0-9+\-*/().]+$/.test(s)) return { ok: false, value: NaN, expr: s };
+
+  const tokens = [];
+  let i = 0;
+  while (i < s.length) {
+    const ch = s[i];
+    if ((ch >= '0' && ch <= '9') || ch === '.') {
+      let numStr = '';
+      while (i < s.length && ((s[i] >= '0' && s[i] <= '9') || s[i] === '.')) { numStr += s[i++]; }
+      const n = Number(numStr);
+      if (!Number.isFinite(n)) return { ok: false, value: NaN, expr: s };
+      tokens.push({ t: 'num', v: n });
+    } else if ('+-*/()'.includes(ch)) {
+      tokens.push({ t: 'op', v: ch });
+      i++;
+    } else {
+      return { ok: false, value: NaN, expr: s };
+    }
+  }
+  let pos = 0;
+  function parseExpr() {
+    let left = parseTerm();
+    while (pos < tokens.length && (tokens[pos].v === '+' || tokens[pos].v === '-')) {
+      const op = tokens[pos++].v;
+      const right = parseTerm();
+      left = op === '+' ? left + right : left - right;
+    }
+    return left;
+  }
+  function parseTerm() {
+    let left = parseFactor();
+    while (pos < tokens.length && (tokens[pos].v === '*' || tokens[pos].v === '/')) {
+      const op = tokens[pos++].v;
+      const right = parseFactor();
+      if (op === '/' && right === 0) return NaN;
+      left = op === '*' ? left * right : left / right;
+    }
+    return left;
+  }
+  function parseFactor() {
+    if (pos >= tokens.length) return NaN;
+    if (tokens[pos].v === '+') { pos++; return parseFactor(); }
+    if (tokens[pos].v === '-') { pos++; return -parseFactor(); }
+    if (tokens[pos].v === '(') {
+      pos++;
+      const val = parseExpr();
+      if (pos >= tokens.length || tokens[pos].v !== ')') return NaN;
+      pos++;
+      return val;
+    }
+    if (tokens[pos].t === 'num') return tokens[pos++].v;
+    return NaN;
+  }
+  const val = parseExpr();
+  if (pos !== tokens.length || !Number.isFinite(val)) return { ok: false, value: NaN, expr: s };
+  return { ok: true, value: round2(val), expr: s };
+}
+
+function bindCalcPreview(inputEl, hintEl) {
+  const upd = () => {
+    const raw = inputEl.value.trim();
+    if (!raw) { hintEl.textContent = ''; return; }
+    const r = safeEvalMath(raw);
+    if (r.ok) hintEl.textContent = '= ' + fmtRub(r.value);
+    else hintEl.textContent = 'Ошибка в выражении';
+  };
+  inputEl.addEventListener('input', upd);
+  upd();
+}
+
+function openModal(title, bodyHtml, onBind) {
+  const host = $('modalHost');
+  host.innerHTML = `<div class="mbg" id="mBackdrop"><div class="mbox" role="dialog" aria-modal="true">
+    <div class="mhead"><div class="mtitle">${esc(title)}</div><button class="ibtn" id="mClose">✕</button></div>
+    <div id="mBody">${bodyHtml}</div>
+  </div></div>`;
+  const close = () => { host.innerHTML = ''; };
+  $('mClose').onclick = close;
+  $('mBackdrop').onclick = (e) => { if (e.target.id === 'mBackdrop') close(); };
+  if (onBind) onBind(close);
+}
+
+/* ==================== INDEXEDDB (ENCRYPTED ONLY) ==================== */
+const IDBStore = {
+  dbName: 'FinVaultEncryptedDB',
+  lsPrefix: 'fv_kv_',
+  open() {
+    return new Promise((res, rej) => {
+      if (!window.indexedDB) return rej(new Error('No IDB'));
+      const req = indexedDB.open(this.dbName, 1);
+      req.onupgradeneeded = () => { if (!req.result.objectStoreNames.contains('kv')) req.result.createObjectStore('kv'); };
+      req.onsuccess = () => res(req.result);
+      req.onerror = () => rej(req.error);
+    });
+  },
+  async get(key) {
+    try {
+      const db = await this.open();
+      return await new Promise((res, rej) => {
+        const tx = db.transaction('kv', 'readonly');
+        const r = tx.objectStore('kv').get(key);
+        r.onsuccess = () => res(r.result);
+        r.onerror = () => rej(r.error);
+      });
+    } catch {
+      try {
+        const raw = localStorage.getItem(this.lsPrefix + key);
+        return raw ? JSON.parse(raw) : undefined;
+      } catch { return undefined; }
+    }
+  },
+  async set(key, val) {
+    try {
+      const db = await this.open();
+      await new Promise((res, rej) => {
+        const tx = db.transaction('kv', 'readwrite');
+        tx.objectStore('kv').put(val, key);
+        tx.oncomplete = () => res();
+        tx.onerror = () => rej(tx.error);
+      });
+    } catch {
+      localStorage.setItem(this.lsPrefix + key, JSON.stringify(val));
+    }
+  },
+  async clearAll() {
+    try {
+      const db = await this.open();
+      await new Promise((res, rej) => {
+        const tx = db.transaction('kv', 'readwrite');
+        tx.objectStore('kv').clear();
+        tx.oncomplete = () => res();
+        tx.onerror = () => rej(tx.error);
+      });
+    } catch {}
+    Object.keys(localStorage).filter(k => k.startsWith(this.lsPrefix)).forEach(k => localStorage.removeItem(k));
+  }
+};
+
+/* ==================== LOCAL FILE BINDING (AUTONOMOUS PC MODE) ==================== */
+const LocalFileSync = {
+  supported() { return typeof window.showSaveFilePicker === 'function'; },
+  async bindSaveFile() {
+    if (!this.supported()) { toast('Браузер не поддерживает прямую запись файлов — используйте «Скачать файл»', 'warn'); return false; }
+    try {
+      const handle = await window.showSaveFilePicker({
+        suggestedName: 'finance_vault.enc.json',
+        types: [{ description: 'FinVault Encrypted DB', accept: { 'application/json': ['.json'] } }]
+      });
+      STATE.localFileHandle = handle;
+      if (STATE.envelope) await this.writeEnvelope(STATE.envelope);
+      toast('Привязан локальный файл: ' + handle.name + ' (автосохранение включено)');
+      return true;
+    } catch (e) {
+      if (e.name !== 'AbortError') toast('Ошибка выбора файла: ' + e.message, 'err');
+      return false;
+    }
+  },
+  async writeEnvelope(envelope) {
+    if (!STATE.localFileHandle) return false;
+    try {
+      const writable = await STATE.localFileHandle.createWritable();
+      await writable.write(JSON.stringify(envelope, null, 2));
+      await writable.close();
+      return true;
+    } catch (e) {
+      toast('Не удалось записать в привязанный файл: ' + e.message, 'warn');
+      STATE.localFileHandle = null;
+      return false;
+    }
+  }
+};
+
+/* ==================== CRYPTO ENGINE (PBKDF2 600K + AES-256-GCM) ==================== */
+const b64Enc = (u8) => {
+  let bin = '';
+  const step = 0x8000;
+  for (let i = 0; i < u8.length; i += step) bin += String.fromCharCode(...u8.subarray(i, i + step));
+  return btoa(bin);
+};
+const b64Dec = (str) => Uint8Array.from(atob(str), c => c.charCodeAt(0));
+
+const CryptoVault = {
+  async deriveKey(password, saltBytes, iterations = KDF_ITERS) {
+    const enc = new TextEncoder();
+    const baseKey = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveKey']);
+    return crypto.subtle.deriveKey(
+      { name: 'PBKDF2', salt: saltBytes, iterations, hash: 'SHA-256' },
+      baseKey,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['encrypt', 'decrypt']
+    );
+  },
+  async encryptObject(obj, key, saltB64, iterations = KDF_ITERS) {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const plain = new TextEncoder().encode(JSON.stringify(obj));
+    const ctBuf = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plain);
+    return {
+      format: 'FINVAULT_E2EE_V1',
+      kdf: 'PBKDF2-SHA256',
+      iterations,
+      alg: 'AES-256-GCM',
+      salt: saltB64,
+      iv: b64Enc(iv),
+      ciphertext: b64Enc(new Uint8Array(ctBuf)),
+      updatedAt: new Date().toISOString()
+    };
+  },
+  async decryptEnvelope(envelope, password) {
+    if (!envelope || envelope.format !== 'FINVAULT_E2EE_V1') throw new Error('Неверный формат зашифрованной базы');
+    const salt = b64Dec(envelope.salt);
+    const iv = b64Dec(envelope.iv);
+    const ct = b64Dec(envelope.ciphertext);
+    const iters = envelope.iterations || KDF_ITERS;
+    const key = await this.deriveKey(password, salt, iters);
+    const plainBuf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ct);
+    const data = JSON.parse(new TextDecoder().decode(plainBuf));
+    return { data, key, saltB64: envelope.salt };
+  },
+  async encryptString(str, key) {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ctBuf = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(str));
+    return { iv: b64Enc(iv), ct: b64Enc(new Uint8Array(ctBuf)) };
+  },
+  async decryptString(blob, key) {
+    const plainBuf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64Dec(blob.iv) }, key, b64Dec(blob.ct));
+    return new TextDecoder().decode(plainBuf);
+  },
+  passwordStrength(p) {
+    let score = 0;
+    if (p.length >= 8) score += 25;
+    if (p.length >= 12) score += 20;
+    if (/[a-zа-я]/.test(p) && /[A-ZА-Я]/.test(p)) score += 20;
+    if (/\d/.test(p)) score += 15;
+    if (/[^A-Za-zА-Яа-я0-9]/.test(p)) score += 20;
+    return Math.min(100, score);
+  }
+};
+
+/* ==================== ANTI-BRUTE-FORCE GUARD ==================== */
+const BruteGuard = {
+  key: 'fv_sec_guard',
+  read() {
+    try { return JSON.parse(localStorage.getItem(this.key) || '{"fails":0,"until":0}'); }
+    catch { return { fails: 0, until: 0 }; }
+  },
+  save(st) { localStorage.setItem(this.key, JSON.stringify(st)); },
+  remainingSec() {
+    const st = this.read();
+    return Math.max(0, Math.ceil((st.until - Date.now()) / 1000));
+  },
+  recordFail() {
+    const st = this.read();
+    st.fails = (st.fails || 0) + 1;
+    const wait = LOCKOUT_STEPS_SEC[Math.min(st.fails - 1, LOCKOUT_STEPS_SEC.length - 1)];
+    st.until = wait > 0 ? Date.now() + wait * 1000 : 0;
+    this.save(st);
+    return { fails: st.fails, wait };
+  },
+  reset() { this.save({ fails: 0, until: 0 }); }
+};
+
+/* ==================== DROPBOX OAUTH2 PKCE + REV SYNC ==================== */
+const b64Url = (u8) => b64Enc(u8).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+
+const DropboxSync = {
+  redirectUri() {
+    return window.location.origin + window.location.pathname;
+  },
+  async startAuth(appKey) {
+    const cleanKey = (appKey || STATE.dboxAppKey || '').trim();
+    if (!cleanKey) { toast('Укажите Dropbox App Key', 'err'); return; }
+    if (window.location.protocol === 'file:') {
+      toast('Dropbox OAuth требует HTTPS (GitHub Pages / Cloudflare Pages)', 'err');
+      return;
+    }
+    STATE.dboxAppKey = cleanKey;
+    localStorage.setItem('fv_dbox_appkey', cleanKey);
+    const verifierBytes = crypto.getRandomValues(new Uint8Array(48));
+    const verifier = b64Url(verifierBytes);
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
+    const challenge = b64Url(new Uint8Array(digest));
+    sessionStorage.setItem('fv_pkce_verifier', verifier);
+    const url = 'https://www.dropbox.com/oauth2/authorize?' + new URLSearchParams({
+      client_id: cleanKey,
+      response_type: 'code',
+      token_access_type: 'offline',
+      code_challenge: challenge,
+      code_challenge_method: 'S256',
+      redirect_uri: this.redirectUri()
+    }).toString();
+    window.location.href = url;
+  },
+  async handleCallbackIfPresent() {
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('code');
+    if (!code) return false;
+    const verifier = sessionStorage.getItem('fv_pkce_verifier');
+    const appKey = localStorage.getItem('fv_dbox_appkey');
+    history.replaceState({}, document.title, window.location.pathname);
+    if (!verifier || !appKey) return false;
+    sessionStorage.removeItem('fv_pkce_verifier');
+    const body = new URLSearchParams({
+      code,
+      grant_type: 'authorization_code',
+      client_id: appKey,
+      code_verifier: verifier,
+      redirect_uri: this.redirectUri()
+    });
+    const r = await fetch('https://api.dropboxapi.com/oauth2/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body
+    });
+    if (!r.ok) throw new Error('Ошибка обмена токена Dropbox (' + r.status + ')');
+    const data = await r.json();
+    STATE.dboxToken = data.access_token;
+    STATE.dboxRefresh = data.refresh_token || null;
+    STATE.dboxExpiry = Date.now() + ((data.expires_in || 14000) - 120) * 1000;
+    // Keep refresh token temporarily in sessionStorage until vault is unlocked and can encrypt it
+    if (STATE.dboxRefresh) sessionStorage.setItem('fv_pending_refresh', STATE.dboxRefresh);
+    return true;
+  },
+  async persistRefreshEncrypted() {
+    if (!STATE.cryptoKey) return;
+    const pending = sessionStorage.getItem('fv_pending_refresh');
+    if (pending) {
+      STATE.dboxRefresh = pending;
+      sessionStorage.removeItem('fv_pending_refresh');
+    }
+    if (STATE.dboxRefresh) {
+      const encBlob = await CryptoVault.encryptString(STATE.dboxRefresh, STATE.cryptoKey);
+      await IDBStore.set('dbox_refresh_enc', encBlob);
+    }
+  },
+  async loadRefreshEncrypted() {
+    if (!STATE.cryptoKey) return;
+    const pending = sessionStorage.getItem('fv_pending_refresh');
+    if (pending) {
+      STATE.dboxRefresh = pending;
+      await this.persistRefreshEncrypted();
+      return;
+    }
+    const blob = await IDBStore.get('dbox_refresh_enc');
+    if (blob) {
+      try { STATE.dboxRefresh = await CryptoVault.decryptString(blob, STATE.cryptoKey); }
+      catch { STATE.dboxRefresh = null; }
+    }
+  },
+  async ensureAccessToken() {
+    if (STATE.dboxToken && Date.now() < STATE.dboxExpiry) return STATE.dboxToken;
+    if (!STATE.dboxRefresh || !STATE.dboxAppKey) return null;
+    const body = new URLSearchParams({
+      grant_type: 'refresh_token',
+      refresh_token: STATE.dboxRefresh,
+      client_id: STATE.dboxAppKey
+    });
+    const r = await fetch('https://api.dropboxapi.com/oauth2/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body
+    });
+    if (!r.ok) throw new Error('Не удалось обновить токен Dropbox');
+    const data = await r.json();
+    STATE.dboxToken = data.access_token;
+    STATE.dboxExpiry = Date.now() + ((data.expires_in || 14000) - 120) * 1000;
+    return STATE.dboxToken;
+  },
+  async downloadVault() {
+    const token = await this.ensureAccessToken();
+    if (!token) throw new Error('Dropbox не подключён');
+    const r = await fetch('https://content.dropboxapi.com/2/files/download', {
+      method: 'POST',
+      headers: {
+        'Authorization': 'Bearer ' + token,
+        'Dropbox-API-Arg': JSON.stringify({ path: VAULT_FILE })
+      }
+    });
+    if (r.status === 409) return { notFound: true };
+    if (!r.ok) throw new Error('Ошибка загрузки из Dropbox (' + r.status + ')');
+    const meta = JSON.parse(r.headers.get('Dropbox-API-Result') || '{}');
+    const envelope = await r.json();
+    return { envelope, rev: meta.rev || null };
+  },
+  async uploadVault(envelope, forceOverwrite = false) {
+    const token = await this.ensureAccessToken();
+    if (!token) throw new Error('Dropbox не подключён');
+    const mode = (!forceOverwrite && STATE.rev)
+      ? { '.tag': 'update', update: STATE.rev }
+      : { '.tag': 'overwrite' };
+    const r = await fetch('https://content.dropboxapi.com/2/files/upload', {
+      method: 'POST',
+      headers: {
+        'Authorization': 'Bearer ' + token,
+        'Content-Type': 'application/octet-stream',
+        'Dropbox-API-Arg': JSON.stringify({ path: VAULT_FILE, mode, autorename: false, mute: true })
+      },
+      body: JSON.stringify(envelope)
+    });
+    if (r.status === 409) {
+      return { conflict: true };
+    }
+    if (!r.ok) throw new Error('Ошибка отправки в Dropbox (' + r.status + ')');
+    const meta = await r.json();
+    STATE.rev = meta.rev;
+    await IDBStore.set('dbox_rev', STATE.rev);
+    await this.maybeDailyBackup(token, envelope);
+    return { ok: true, rev: meta.rev };
+  },
+  async maybeDailyBackup(token, envelope) {
+    const today = todayIso();
+    if (localStorage.getItem('fv_last_backup') === today) return;
+    try {
+      await fetch('https://content.dropboxapi.com/2/files/upload', {
+        method: 'POST',
+        headers: {
+          'Authorization': 'Bearer ' + token,
+          'Content-Type': 'application/octet-stream',
+          'Dropbox-API-Arg': JSON.stringify({
+            path: `${BACKUP_DIR}/vault_${today}.enc.json`,
+            mode: 'overwrite', autorename: false, mute: true
+          })
+        },
+        body: JSON.stringify(envelope)
+      });
+      localStorage.setItem('fv_last_backup', today);
+    } catch {}
+  }
+};
+
+/* ==================== EXCEL MULTI-SHEET EXPORT (SPREADSHEETML XML) ==================== */
+function exportExcelWorkbook() {
+  const db = STATE.db;
+  const xEsc = (v) => String(v == null ? '' : v)
+    .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  const buildSheet = (name, rows) => {
+    const safeName = name.slice(0, 31).replace(/[\\/*?:\[\]]/g, '_');
+    let xml = `<Worksheet ss:Name="${xEsc(safeName)}"><Table>`;
+    for (const row of rows) {
+      xml += '<Row>';
+      for (const cell of row) {
+        if (typeof cell === 'number' && Number.isFinite(cell)) {
+          xml += `<Cell><Data ss:Type="Number">${cell}</Data></Cell>`;
+        } else {
+          xml += `<Cell><Data ss:Type="String">${xEsc(cell)}</Data></Cell>`;
+        }
+      }
+      xml += '</Row>';
+    }
+    xml += '</Table></Worksheet>';
+    return xml;
+  };
+
+  // Sheet 1: Budget summary
+  const bRows = [['Год','Месяц','Общий доход','Возвраты Стройрек','Возвраты магазины','Остаток прошл. мес.','Обязательные','Повседневные','Чистый итог','Баланс на конец мес.']];
+  for (const yr of Object.keys(db.budget).sort()) {
+    const months = computeBudgetYear(yr);
+    months.forEach((m, idx) => {
+      bRows.push([Number(yr), MONTHS_RU[idx], m.incomeGeneral, m.returnsFirm, m.returnsShop, m.prevBalance, m.mandatoryTotal, m.expensesTotal, m.netMonth, m.endBalance]);
+    });
+  }
+  // Sheet 2: Incomes
+  const iRows = [['Год','Месяц','Статья','Сумма','Примечание']];
+  for (const yr of Object.keys(db.incomes).sort()) {
+    const yObj = db.incomes[yr];
+    for (const m of yObj.months) {
+      for (const col of yObj.columns) {
+        const val = m.values[col.key] || 0;
+        if (val !== 0) iRows.push([Number(yr), MONTHS_RU[m.month - 1], col.label, val, m.note || '']);
+      }
+    }
+  }
+  // Sheet 3: KUB Safe
+  const kRows = [['Дата','Приход','Списание','Назначение','Категория','Контрагент','Формула','Примечание']];
+  for (const x of db.kubSafe) {
+    kRows.push([x.date, x.income || 0, x.expense || 0, x.desc, x.category || '', x.counterparty || '', x.formula || '', x.note || '']);
+  }
+  // Sheet 4: Firm
+  const fRows = [['Дата','Сумма','Агент','НДС','Ставка %','Тип','Компенсация НДС','Списан']];
+  for (const x of db.firmExpenses.items) {
+    const vat = x.hasVat ? round2(x.amount * (x.vatRate || 20) / (100 + (x.vatRate || 20))) : 0;
+    fRows.push([x.date, x.amount, x.agent, x.hasVat ? 'да' : 'нет', x.vatRate || 20, x.type, vat, x.writtenOff ? 'да' : 'нет']);
+  }
+  // Sheet 5: Car
+  const cRows = [['Дата','Стоимость','Назначение','Объём, л','Примечание','Пробег, км']];
+  for (const x of db.carExpenses) {
+    cRows.push([x.date, x.amount, x.purpose, x.volume == null ? '' : x.volume, x.note || '', x.mileage == null ? '' : x.mileage]);
+  }
+  // Sheet 6: Savings
+  const sAccs = db.savings.accounts;
+  const sRows = [['Снимок №','Дата','Курс USD','Курс EUR', ...sAccs.map(a => a.name)]];
+  for (const sn of db.savings.snapshots) {
+    sRows.push([sn.num, sn.date, sn.usdRate || '', sn.eurRate || '', ...sAccs.map(a => sn.values[a.id] ?? '')]);
+  }
+
+  const xml = '<?xml version="1.0" encoding="UTF-8"?>\n' +
+    '<?mso-application progid="Excel.Sheet"?>\n' +
+    '<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">' +
+    buildSheet('Бюджет', bRows) +
+    buildSheet('Доходы', iRows) +
+    buildSheet('Сейф_КУБ', kRows) +
+    buildSheet('Через_фирму', fRows) +
+    buildSheet('KIA_Sorento', cRows) +
+    buildSheet('Накопления', sRows) +
+    '</Workbook>';
+  downloadBlob(new Blob([xml], { type: 'application/vnd.ms-excel;charset=utf-8' }), `FinVault_Export_${todayIso()}.xls`);
+  toast('Экспорт в Excel (6 листов) выполнен');
+}
+
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = filename;
+  document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 500);
+}
+
+/* ==================== PERSISTENCE & SYNC ORCHESTRATOR ==================== */
+function updateSyncBadge(status, label) {
+  const pill = $('btnSyncPill');
+  const txt = $('syncText');
+  pill.className = 'spill ' + (status || '');
+  txt.textContent = label;
+}
+
+async function saveVault(triggerCloud = true) {
+  if (!STATE.db || !STATE.cryptoKey) return;
+  STATE.db.updatedAt = new Date().toISOString();
+  const env = await CryptoVault.encryptObject(STATE.db, STATE.cryptoKey, STATE.saltB64, KDF_ITERS);
+  STATE.envelope = env;
+  await IDBStore.set('vault_envelope', env);
+  if (STATE.localFileHandle) {
+    await LocalFileSync.writeEnvelope(env);
+  }
+  STATE.dirty = true;
+  await IDBStore.set('vault_dirty', true);
+  if (STATE.dboxRefresh && STATE.autoSync && triggerCloud) {
+    if (navigator.onLine === false) {
+      updateSyncBadge('dirty', 'Офлайн (в очереди)');
+    } else {
+      await pushToDropbox(false);
+    }
+  } else {
+    if (STATE.localFileHandle) updateSyncBadge('synced', 'Файл ПК OK');
+    else if (STATE.dboxRefresh) updateSyncBadge('dirty', 'Не отправлено');
+    else updateSyncBadge('synced', 'Автономно (шифр.)');
+  }
+}
+
+async function pushToDropbox(forceOverwrite = false) {
+  if (!STATE.envelope || !STATE.dboxRefresh) return;
+  if (STATE.syncing) return;
+  STATE.syncing = true;
+  updateSyncBadge('', 'Синхронизация...');
+  try {
+    const res = await DropboxSync.uploadVault(STATE.envelope, forceOverwrite);
+    if (res.conflict) {
+      updateSyncBadge('error', 'Конфликт версий');
+      showConflictModal();
+    } else {
+      STATE.dirty = false;
+      await IDBStore.set('vault_dirty', false);
+      updateSyncBadge('synced', 'Dropbox OK');
+    }
+  } catch (e) {
+    updateSyncBadge('error', 'Ошибка сети');
+    toast('Dropbox: ' + e.message, 'warn');
+  } finally {
+    STATE.syncing = false;
+  }
+}
+
+async function pullFromDropbox(silent = false) {
+  if (!STATE.dboxRefresh) { if (!silent) toast('Dropbox не подключён', 'warn'); return; }
+  STATE.syncing = true;
+  updateSyncBadge('', 'Проверка облака...');
+  try {
+    const res = await DropboxSync.downloadVault();
+    if (res.notFound) {
+      updateSyncBadge('dirty', 'Нет файла в облаке');
+      if (!silent) toast('В Dropbox ещё нет базы — нажмите «Отправить»', 'warn');
+      return;
+    }
+    if (res.rev && res.rev === STATE.rev && !STATE.dirty) {
+      updateSyncBadge('synced', 'Dropbox OK');
+      if (!silent) toast('У вас актуальная версия базы');
+      return;
+    }
+    // Re-decrypt remote envelope using current key (if same salt) or prompt password
+    if (res.envelope.salt === STATE.saltB64 && STATE.cryptoKey) {
+      const plainBuf = await crypto.subtle.decrypt(
+        { name: 'AES-GCM', iv: b64Dec(res.envelope.iv) },
+        STATE.cryptoKey,
+        b64Dec(res.envelope.ciphertext)
+      );
+      STATE.db = JSON.parse(new TextDecoder().decode(plainBuf));
+      STATE.envelope = res.envelope;
+      STATE.rev = res.rev;
+      STATE.dirty = false;
+      await IDBStore.set('vault_dirty', false);
+      await IDBStore.set('vault_envelope', res.envelope);
+      await IDBStore.set('dbox_rev', res.rev);
+      updateSyncBadge('synced', 'Обновлено из облака');
+      renderActiveTab();
+      toast('База обновлена из Dropbox');
+    } else {
+      // Different salt (e.g., password was changed on another device)
+      await IDBStore.set('vault_envelope', res.envelope);
+      await IDBStore.set('dbox_rev', res.rev);
+      toast('Пароль базы изменён на другом устройстве — введите новый пароль', 'warn');
+      lockApp();
+    }
+  } catch (e) {
+    updateSyncBadge('error', 'Ошибка облака');
+    if (!silent) toast('Ошибка загрузки: ' + e.message, 'err');
+  } finally {
+    STATE.syncing = false;
+  }
+}
+
+function showConflictModal() {
+  openModal('⚠️ Конфликт версий в Dropbox', `
+    <p style="margin-bottom:12px">Файл базы в Dropbox был изменён с другого устройства (ПК или телефон). Выберите действие:</p>
+    <div style="display:flex;flex-direction:column;gap:8px">
+      <button id="cfPull" class="btn btn-pri btn-bl">☁️ Скачать свежую версию из Dropbox</button>
+      <button id="cfBackup" class="btn btn-out btn-bl">💾 Сначала скачать мою текущую копию локально</button>
+      <button id="cfForce" class="btn btn-err btn-bl">⬆️ Перезаписать облако моей версией</button>
+    </div>
+  `, (close) => {
+    $('cfPull').onclick = async () => { close(); await pullFromDropbox(false); };
+    $('cfBackup').onclick = () => {
+      downloadBlob(new Blob([JSON.stringify(STATE.envelope)], { type: 'application/json' }), `FinVault_ConflictCopy_${todayIso()}.enc.json`);
+      toast('Локальная зашифрованная копия сохранена');
+    };
+    $('cfForce').onclick = async () => { close(); await pushToDropbox(true); };
+  });
+}
+
+/* ==================== EMPTY DB FACTORY ==================== */
+function createEmptyDb() {
+  const b26 = {};
+  for (let m = 1; m <= 12; m++) {
+    b26[String(m)] = { incomeGeneral: 0, returnsFirm: 0, returnsShop: 0, prevBalanceOverride: m === 1 ? 0 : null, mandatory: [], expenses: [] };
+  }
+  const incCols = [
+    { key: 'firm_buy', label: 'Покупки Стройрек', group: 'seva' },
+    { key: 'firm_zp', label: 'ЗП Стройрек', group: 'seva' },
+    { key: 'firm_profit', label: 'Прибыль Стройрек', group: 'seva' },
+    { key: 'other', label: 'Прочее', group: 'other' },
+    { key: 'tasya', label: 'Тася', group: 'family' },
+    { key: 'kids_soc', label: 'Детям Соц', group: 'family' },
+    { key: 'kids_rel', label: 'Детям родств', group: 'family' },
+    { key: 'parents', label: 'Родители', group: 'family' }
+  ];
+  const months = Array.from({ length: 12 }, (_, idx) => ({
+    month: idx + 1,
+    values: Object.fromEntries(incCols.map(c => [c.key, 0])),
+    formulas: {},
+    note: ''
+  }));
+  return {
+    schemaVersion: 1,
+    appName: 'FinVault',
+    updatedAt: new Date().toISOString(),
+    settings: {
+      autoRatePerKm: 30,
+      defaultVatRate: 20,
+      car: { name: 'KIA Sorento XM FL', startDate: '2022-11-01', startMileage: 65000 },
+      autoRoutes: [
+        { label: 'Стандарт (20.3 + 7.1×2)', expr: '(20.3+7.1*2)', km: 34.5 },
+        { label: 'Маршрут 2 (20.3 + 8.3×2)', expr: '(20.3+8.3*2)', km: 36.9 },
+        { label: 'Ближний (8.7×2)', expr: '8.7*2', km: 17.4 }
+      ],
+      mandatoryTemplate: ['Ипотека','ЖКХ','Топливо','Аренда подвала']
+    },
+    budget: { '2026': b26 },
+    incomes: { '2026': { year: 2026, isArchive: false, columns: incCols, months } },
+    kubSafe: [],
+    firmExpenses: {
+      calculator: { D1:0,D2:0,D3:0,D4:0,R1:0,R2:0,R3:0,RU_NDS:0,RU:0,RK_NDS:0,RK:0,ZP1:0,ZP2:0,NDS:0.2,K1:1,K2:0.94 },
+      items: []
+    },
+    carExpenses: [],
+    savings: { accounts: [], snapshots: [] }
+  };
+}
+
+
+/* ==================== COMPUTATION HELPERS ==================== */
+function ensureBudgetYear(yr) {
+  if (!STATE.db.budget[yr]) {
+    STATE.db.budget[yr] = {};
+    for (let m = 1; m <= 12; m++) {
+      STATE.db.budget[yr][String(m)] = {
+        incomeGeneral: 0, returnsFirm: 0, returnsShop: 0,
+        prevBalanceOverride: null, mandatory: [], expenses: []
+      };
+    }
+  }
+  return STATE.db.budget[yr];
+}
+
+function computeBudgetYear(yr) {
+  const bYr = ensureBudgetYear(yr);
+  // Check if previous year Dec exists for Jan carry-over
+  let rollingPrev = 0;
+  const prevYrStr = String(Number(yr) - 1);
+  if (STATE.db.budget[prevYrStr]) {
+    const prevYearRes = computeBudgetYear(prevYrStr);
+    rollingPrev = prevYearRes[11].endBalance;
+  }
+  const res = [];
+  for (let m = 1; m <= 12; m++) {
+    const rec = bYr[String(m)] || { incomeGeneral:0, returnsFirm:0, returnsShop:0, prevBalanceOverride:null, mandatory:[], expenses:[] };
+    const prevBalance = (rec.prevBalanceOverride !== null && rec.prevBalanceOverride !== undefined)
+      ? Number(rec.prevBalanceOverride) : rollingPrev;
+    const incomeGeneral = round2(rec.incomeGeneral || 0);
+    const returnsFirm = round2(rec.returnsFirm || 0);
+    const returnsShop = round2(rec.returnsShop || 0);
+    const totalInflow = round2(incomeGeneral + returnsFirm + returnsShop);
+    const totalAvailable = round2(totalInflow + prevBalance);
+    const mandatoryTotal = round2((rec.mandatory || []).reduce((a, x) => a + (Number(x.amount) || 0), 0));
+    const expensesTotal = round2((rec.expenses || []).reduce((a, x) => a + (Number(x.amount) || 0), 0));
+    const netExpenses = round2(expensesTotal - returnsFirm - returnsShop);
+    const netMonth = round2(totalInflow - mandatoryTotal - expensesTotal);
+    const endBalance = round2(totalAvailable - mandatoryTotal - expensesTotal);
+    rollingPrev = endBalance;
+    res.push({
+      month: m, rec, prevBalance, incomeGeneral, returnsFirm, returnsShop,
+      totalInflow, totalAvailable, mandatoryTotal, expensesTotal, netExpenses, netMonth, endBalance
+    });
+  }
+  return res;
+}
+
+function getIncomeMonthTotal(yr, m) {
+  const yObj = STATE.db.incomes[String(yr)];
+  if (!yObj) return 0;
+  const row = yObj.months.find(x => x.month === m);
+  if (!row) return 0;
+  return round2(Object.values(row.values || {}).reduce((a, b) => a + (Number(b) || 0), 0));
+}
+
+function getKubAutoReturnsForMonth(yr, m) {
+  const pref = `${yr}-${String(m).padStart(2,'0')}`;
+  return round2(STATE.db.kubSafe
+    .filter(x => (x.date || '').startsWith(pref) && x.expense > 0 && x.category === 'Авто / поездки')
+    .reduce((a, x) => a + x.expense, 0));
+}
+
+function getTotalKubAutoComp() {
+  return round2(STATE.db.kubSafe
+    .filter(x => x.expense > 0 && x.category === 'Авто / поездки')
+    .reduce((a, x) => a + x.expense, 0));
+}
+
+/* ==================== TAB 1: BUDGET (MONTH-END BALANCE ONLY) ==================== */
+function renderBudget() {
+  const years = Object.keys(STATE.db.budget).sort();
+  if (!years.includes(STATE.budgetYear)) STATE.budgetYear = years[years.length - 1] || '2026';
+  const yearData = computeBudgetYear(STATE.budgetYear);
+  const cur = yearData[STATE.budgetMonth - 1];
+  const linkedInc = getIncomeMonthTotal(STATE.budgetYear, STATE.budgetMonth);
+  const linkedKubAuto = getKubAutoReturnsForMonth(STATE.budgetYear, STATE.budgetMonth);
+
+  const yearMand = round2(yearData.reduce((a, x) => a + x.mandatoryTotal, 0));
+  const yearExpGross = round2(yearData.reduce((a, x) => a + x.expensesTotal, 0));
+  const yearExpNet = round2(yearData.reduce((a, x) => a + x.netExpenses, 0));
+  const yearTotalSpent = round2(yearMand + yearExpNet);
+  const yearEndBal = yearData[11].endBalance;
+
+  const html = `
+    <div class="phead">
+      <div>
+        <div class="ptitle">📊 Бюджет — ${MONTHS_RU[STATE.budgetMonth - 1]} ${esc(STATE.budgetYear)}</div>
+        <div class="mut" style="font-size:12px">Учёт без дневных лимитов • автоперенос баланса на конец месяца</div>
+      </div>
+      <div class="tbar">
+        <select id="bYearSel" class="inp">${years.map(y => `<option value="${esc(y)}" ${y===STATE.budgetYear?'selected':''}>${esc(y)} год</option>`).join('')}</select>
+        <button id="bAddYear" class="btn btn-out btn-sm">+ Год</button>
+        <button id="bAddExp" class="btn btn-pri btn-sm">+ Трата</button>
+      </div>
+    </div>
+
+    <div class="mstrip" id="bMonthStrip">
+      ${MONTHS_RU.map((mn, i) => `<button class="mchip ${i+1===STATE.budgetMonth?'active':''}" data-m="${i+1}">${mn}</button>`).join('')}
+    </div>
+
+    <div class="kpis">
+      <div class="kpi hi">
+        <div class="klbl">Баланс на конец месяца</div>
+        <div class="kval money ${cur.endBalance>=0?'pos':'neg'}">${fmtRub(cur.endBalance)}</div>
+        <div class="ksub">С учётом остатка ${fmtRub(cur.prevBalance)}</div>
+      </div>
+      <div class="kpi">
+        <div class="klbl">Чистый итог за месяц</div>
+        <div class="kval money ${cur.netMonth>=0?'pos':'neg'}">${cur.netMonth>=0?'+':''}${fmtRub(cur.netMonth)}</div>
+        <div class="ksub">Приход ${fmtRub(cur.totalInflow)}</div>
+      </div>
+      <div class="kpi">
+        <div class="klbl">Обязательные расходы</div>
+        <div class="kval money">${fmtRub(cur.mandatoryTotal)}</div>
+        <div class="ksub">${cur.rec.mandatory.length} статей</div>
+      </div>
+      <div class="kpi">
+        <div class="klbl">Повседневные траты</div>
+        <div class="kval money">${fmtRub(cur.expensesTotal)}</div>
+        <div class="ksub">Чистые (минус возвраты): ${fmtRub(cur.netExpenses)}</div>
+      </div>
+    </div>
+
+    <div class="g2">
+      <div class="card">
+        <div class="chead">
+          <div class="ctitle">Доходы и остаток месяца</div>
+          <button id="bEditInc" class="btn btn-out btn-xs">✏️ Изменить</button>
+        </div>
+        <table>
+          <tr><td>Общий доход</td><td class="tr b money">${fmtRub(cur.incomeGeneral)}</td></tr>
+          <tr><td class="mut" style="font-size:12px">По таблице «Доходы» (${MONTHS_RU[STATE.budgetMonth-1]})</td><td class="tr" style="font-size:12px">
+            <span class="money mut">${fmtRub(linkedInc)}</span>
+            ${Math.abs(linkedInc - cur.incomeGeneral) > 1 ? `<button id="bPullInc" class="btn btn-out btn-xs" style="margin-left:6px">Подтянуть</button>` : '<span class="bdg bdg-g" style="margin-left:5px">Совпадает</span>'}
+          </td></tr>
+          <tr><td>Возвраты Стройрек</td><td class="tr money">${fmtRub(cur.returnsFirm)}</td></tr>
+          <tr><td class="mut" style="font-size:12px">Из них «Авто» в Сейфе КУБ</td><td class="tr" style="font-size:12px">
+            <span class="money mut">${fmtRub(linkedKubAuto)}</span>
+            ${linkedKubAuto > 0 && Math.abs(linkedKubAuto - cur.returnsFirm) > 0.5 ? `<button id="bPullKub" class="btn btn-out btn-xs" style="margin-left:6px">Подставить</button>` : ''}
+          </td></tr>
+          <tr><td>Возвраты магазины / покупки</td><td class="tr money">${fmtRub(cur.returnsShop)}</td></tr>
+          <tr><td>Остаток прошлого месяца ${cur.rec.prevBalanceOverride !== null ? '<span class="bdg">ручн.</span>' : '<span class="bdg bdg-b">авто</span>'}</td><td class="tr money ${cur.prevBalance>=0?'pos':'neg'}">${fmtRub(cur.prevBalance)}</td></tr>
+          <tr style="border-top:2px solid var(--brd)"><td class="b">Итого доступно в месяце</td><td class="tr b money">${fmtRub(cur.totalAvailable)}</td></tr>
+        </table>
+      </div>
+
+      <div class="card">
+        <div class="chead">
+          <div class="ctitle">Обязательные расходы</div>
+          <div class="tbar">
+            ${STATE.budgetMonth > 1 ? `<button id="bCopyMand" class="btn btn-out btn-xs">📋 Из прошл. мес.</button>` : ''}
+            <button id="bAddMand" class="btn btn-pri btn-xs">+ Статья</button>
+          </div>
+        </div>
+        <div class="twrap">
+          <table>
+            <thead><tr><th>Статья</th><th class="tr">Сумма</th><th style="width:68px"></th></tr></thead>
+            <tbody>
+              ${cur.rec.mandatory.length ? cur.rec.mandatory.map(m => `
+                <tr>
+                  <td>${esc(m.name)}${m.formula ? `<div class="mut" style="font-size:11px">=${esc(m.formula)}</div>` : ''}</td>
+                  <td class="tr b money">${fmtRub(m.amount)}</td>
+                  <td class="tr">
+                    <button class="btn btn-xs btn-out" data-m-edit="${esc(m.id)}">✏️</button>
+                    <button class="btn btn-xs btn-out" data-m-del="${esc(m.id)}">🗑</button>
+                  </td>
+                </tr>`).join('') : '<tr><td colspan="3" class="mut">Нет обязательных расходов</td></tr>'}
+              <tr style="border-top:2px solid var(--brd)"><td class="b">Итого обязательных</td><td class="tr b money">${fmtRub(cur.mandatoryTotal)}</td><td></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="chead">
+        <div class="ctitle">Повседневные траты (${cur.rec.expenses.length})</div>
+        <button id="bAddExp2" class="btn btn-pri btn-sm">+ Добавить трату</button>
+      </div>
+      <div class="twrap">
+        <table>
+          <thead><tr><th>Дата</th><th>Категория / Описание</th><th class="tr">Сумма</th><th style="width:74px"></th></tr></thead>
+          <tbody>
+            ${cur.rec.expenses.length ? [...cur.rec.expenses].sort((a,b) => (b.date||'').localeCompare(a.date||'')).map(e => `
+              <tr>
+                <td style="white-space:nowrap">${esc(e.date)}</td>
+                <td>
+                  <span class="bdg">${esc(e.category || 'Повседневные')}</span>
+                  ${e.desc ? `<span style="margin-left:5px">${esc(e.desc)}</span>` : ''}
+                  ${e.formula ? `<div class="mut" style="font-size:11px">=${esc(e.formula)}</div>` : ''}
+                </td>
+                <td class="tr b money">${fmtRub(e.amount)}</td>
+                <td class="tr">
+                  <button class="btn btn-xs btn-out" data-e-edit="${esc(e.id)}">✏️</button>
+                  <button class="btn btn-xs btn-out" data-e-del="${esc(e.id)}">🗑</button>
+                </td>
+              </tr>`).join('') : '<tr><td colspan="4" class="mut">Трат в этом месяце пока нет</td></tr>'}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="chead">
+        <div class="ctitle">Сводка за ${esc(STATE.budgetYear)} год</div>
+        <div class="mut" style="font-size:12px">Всего потрачено (чистые): <b class="money">${fmtRub(yearTotalSpent)}</b> • Средн./мес: <b class="money">${fmtRub(yearTotalSpent/12)}</b> • Остаток года: <b class="money ${yearEndBal>=0?'pos':'neg'}">${fmtRub(yearEndBal)}</b></div>
+      </div>
+      <div class="twrap">
+        <table>
+          <thead><tr><th>Месяц</th><th class="tr">Доход + возвр.</th><th class="tr">Обязательные</th><th class="tr">Повседневные</th><th class="tr">Чистый итог</th><th class="tr">Баланс на конец</th></tr></thead>
+          <tbody>
+            ${yearData.map(x => `
+              <tr style="cursor:pointer;${x.month===STATE.budgetMonth?'background:var(--pris)':''}" data-jump-m="${x.month}">
+                <td class="b">${MONTHS_RU[x.month-1]}</td>
+                <td class="tr money">${fmtRub(x.totalInflow)}</td>
+                <td class="tr money">${fmtRub(x.mandatoryTotal)}</td>
+                <td class="tr money">${fmtRub(x.expensesTotal)}</td>
+                <td class="tr money ${x.netMonth>=0?'pos':'neg'}">${x.netMonth>=0?'+':''}${fmtRub(x.netMonth)}</td>
+                <td class="tr b money ${x.endBalance>=0?'pos':'neg'}">${fmtRub(x.endBalance)}</td>
+              </tr>`).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+
+  $('mainView').innerHTML = html;
+
+  $('bYearSel').onchange = (e) => { STATE.budgetYear = e.target.value; renderBudget(); };
+  $('bAddYear').onclick = () => {
+    const nextY = String(Math.max(...years.map(Number)) + 1);
+    ensureBudgetYear(nextY);
+    STATE.budgetYear = nextY;
+    STATE.budgetMonth = 1;
+    saveVault(); renderBudget(); toast('Добавлен бюджет на ' + nextY + ' год');
+  };
+  $('bMonthStrip').onclick = (e) => {
+    const btn = e.target.closest('[data-m]');
+    if (!btn) return;
+    STATE.budgetMonth = Number(btn.dataset.m);
+    renderBudget();
+  };
+  document.querySelectorAll('[data-jump-m]').forEach(tr => tr.onclick = () => {
+    STATE.budgetMonth = Number(tr.dataset.jumpM); renderBudget(); window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
+
+  if ($('bPullInc')) $('bPullInc').onclick = async () => {
+    cur.rec.incomeGeneral = linkedInc; await saveVault(); renderBudget(); toast('Доход подтянут из таблицы «Доходы»');
+  };
+  if ($('bPullKub')) $('bPullKub').onclick = async () => {
+    cur.rec.returnsFirm = linkedKubAuto; await saveVault(); renderBudget(); toast('Возвраты Стройрек обновлены из Сейфа КУБ');
+  };
+  if ($('bCopyMand')) $('bCopyMand').onclick = async () => {
+    const prev = yearData[STATE.budgetMonth - 2].rec.mandatory || [];
+    if (!prev.length) { toast('В прошлом месяце нет обязательных платежей', 'warn'); return; }
+    cur.rec.mandatory = prev.map(x => ({ id: genId('mnd'), name: x.name, amount: x.amount, formula: '' }));
+    await saveVault(); renderBudget(); toast('Обязательные расходы скопированы');
+  };
+
+  $('bEditInc').onclick = () => openBudgetIncomeModal(cur);
+  $('bAddMand').onclick = () => openMandatoryModal(cur, null);
+  $('bAddExp').onclick = $('bAddExp2').onclick = () => openBudgetExpenseModal(cur, null);
+
+  document.querySelectorAll('[data-m-edit]').forEach(b => b.onclick = () => {
+    const item = cur.rec.mandatory.find(x => x.id === b.dataset.mEdit);
+    if (item) openMandatoryModal(cur, item);
+  });
+  document.querySelectorAll('[data-m-del]').forEach(b => b.onclick = async () => {
+    if (!confirm('Удалить статью обязательных расходов?')) return;
+    cur.rec.mandatory = cur.rec.mandatory.filter(x => x.id !== b.dataset.mDel);
+    await saveVault(); renderBudget();
+  });
+  document.querySelectorAll('[data-e-edit]').forEach(b => b.onclick = () => {
+    const item = cur.rec.expenses.find(x => x.id === b.dataset.eEdit);
+    if (item) openBudgetExpenseModal(cur, item);
+  });
+  document.querySelectorAll('[data-e-del]').forEach(b => b.onclick = async () => {
+    if (!confirm('Удалить эту трату?')) return;
+    cur.rec.expenses = cur.rec.expenses.filter(x => x.id !== b.dataset.eDel);
+    await saveVault(); renderBudget();
+  });
+}
+
+function openBudgetIncomeModal(cur) {
+  const hasOvr = cur.rec.prevBalanceOverride !== null && cur.rec.prevBalanceOverride !== undefined;
+  openModal(`Доходы и возвраты — ${MONTHS_RU[cur.month-1]} ${STATE.budgetYear}`, `
+    <div class="fld"><label>Общий доход (можно формулой, напр. 310390+15227)</label><input id="biGen" class="inp" value="${esc(cur.rec.incomeGeneral)}"><div id="biGenH" class="chint"></div></div>
+    <div class="fld"><label>Возвраты Стройрек</label><input id="biFirm" class="inp" value="${esc(cur.rec.returnsFirm)}"><div id="biFirmH" class="chint"></div></div>
+    <div class="fld"><label>Возвраты магазины / покупки</label><input id="biShop" class="inp" value="${esc(cur.rec.returnsShop)}"><div id="biShopH" class="chint"></div></div>
+    <label class="chk"><input type="checkbox" id="biUseOvr" ${hasOvr?'checked':''}> Задать «Остаток прошлого месяца» вручную (иначе автоперенос)</label>
+    <div class="fld ${hasOvr?'':'hidden'}" id="biOvrWrap"><label>Остаток прошлого месяца</label><input id="biOvr" class="inp" value="${esc(hasOvr ? cur.rec.prevBalanceOverride : cur.prevBalance)}"></div>
+    <div class="mfoot"><button id="biSave" class="btn btn-pri">Сохранить</button></div>
+  `, (close) => {
+    bindCalcPreview($('biGen'), $('biGenH'));
+    bindCalcPreview($('biFirm'), $('biFirmH'));
+    bindCalcPreview($('biShop'), $('biShopH'));
+    $('biUseOvr').onchange = (e) => $('biOvrWrap').classList.toggle('hidden', !e.target.checked);
+    $('biSave').onclick = async () => {
+      const g = safeEvalMath($('biGen').value), f = safeEvalMath($('biFirm').value), s = safeEvalMath($('biShop').value);
+      if (!g.ok || !f.ok || !s.ok) { toast('Проверьте формулы', 'err'); return; }
+      cur.rec.incomeGeneral = g.value;
+      cur.rec.returnsFirm = f.value;
+      cur.rec.returnsShop = s.value;
+      if ($('biUseOvr').checked) {
+        const o = safeEvalMath($('biOvr').value);
+        if (!o.ok) { toast('Неверный остаток', 'err'); return; }
+        cur.rec.prevBalanceOverride = o.value;
+      } else {
+        cur.rec.prevBalanceOverride = null;
+      }
+      await saveVault(); close(); renderBudget(); toast('Сохранено');
+    };
+  });
+}
+
+function openMandatoryModal(cur, item) {
+  const tpl = STATE.db.settings.mandatoryTemplate || [];
+  openModal(item ? 'Редактировать обязательный расход' : 'Новый обязательный расход', `
+    ${!item && tpl.length ? `<div class="pgrid">${tpl.map(t => `<button class="pbtn" type="button" data-tpl="${esc(t)}">${esc(t)}</button>`).join('')}</div>` : ''}
+    <div class="fld"><label>Название статьи</label><input id="bmName" class="inp" value="${esc(item ? item.name : '')}" placeholder="Ипотека, ЖКХ, Топливо..."></div>
+    <div class="fld"><label>Сумма (поддерживает + - * /)</label><input id="bmAmt" class="inp" value="${esc(item ? (item.formula || item.amount) : '')}" placeholder="26845.29"><div id="bmHint" class="chint"></div></div>
+    <div class="mfoot"><button id="bmSave" class="btn btn-pri">Сохранить</button></div>
+  `, (close) => {
+    bindCalcPreview($('bmAmt'), $('bmHint'));
+    document.querySelectorAll('[data-tpl]').forEach(b => b.onclick = () => { $('bmName').value = b.dataset.tpl; $('bmAmt').focus(); });
+    $('bmSave').onclick = async () => {
+      const name = $('bmName').value.trim();
+      const r = safeEvalMath($('bmAmt').value);
+      if (!name || !r.ok) { toast('Заполните название и корректную сумму', 'err'); return; }
+      const raw = $('bmAmt').value.trim().replace(/^=/,'');
+      const formula = /[+\-*/()]/.test(raw) ? raw : '';
+      if (item) { item.name = name; item.amount = r.value; item.formula = formula; }
+      else cur.rec.mandatory.push({ id: genId('mnd'), name, amount: r.value, formula });
+      await saveVault(); close(); renderBudget(); toast('Сохранено');
+    };
+  });
+}
+
+function openBudgetExpenseModal(cur, item) {
+  const defDate = item ? item.date : `${STATE.budgetYear}-${String(cur.month).padStart(2,'0')}-${String(Math.min(new Date().getDate(), 28)).padStart(2,'0')}`;
+  const cats = ['Повседневные','Продукты','Дети','Дом и ремонт','Одежда','Здоровье','Авто','Отдых и кафе','Подарки','Прочее'];
+  openModal(item ? 'Редактировать трату' : 'Новая повседневная трата', `
+    <div class="frow">
+      <div class="fld"><label>Дата</label><input id="beDate" type="date" class="inp" value="${esc(defDate)}"></div>
+      <div class="fld"><label>Категория</label><select id="beCat" class="inp">${cats.map(c => `<option ${item && item.category===c?'selected':''}>${c}</option>`).join('')}</select></div>
+    </div>
+    <div class="fld"><label>Сумма (можно формулой: 160+2032)</label><input id="beAmt" class="inp" value="${esc(item ? (item.formula || item.amount) : '')}" placeholder="1500 или 450+1200"><div id="beHint" class="chint"></div></div>
+    <div class="fld"><label>Описание (необязательно)</label><input id="beDesc" class="inp" value="${esc(item ? item.desc : '')}" placeholder="Продукты, аптека, Ozon..."></div>
+    ${!item ? `
+      <label class="chk"><input type="checkbox" id="beAlsoFirm"> Также добавить в «Через фирму» (с НДС ${STATE.db.settings.defaultVatRate || 20}%)</label>
+      <label class="chk"><input type="checkbox" id="beAlsoCar"> Также добавить в «Авто — KIA Sorento»</label>
+    ` : ''}
+    <div class="mfoot"><button id="beSave" class="btn btn-pri">Сохранить</button></div>
+  `, (close) => {
+    bindCalcPreview($('beAmt'), $('beHint'));
+    $('beSave').onclick = async () => {
+      const dt = $('beDate').value || defDate;
+      const r = safeEvalMath($('beAmt').value);
+      if (!r.ok || r.value === 0) { toast('Укажите корректную сумму', 'err'); return; }
+      const raw = $('beAmt').value.trim().replace(/^=/,'');
+      const formula = /[+\-*/()]/.test(raw) ? raw : '';
+      const desc = $('beDesc').value.trim();
+      const category = $('beCat').value;
+      if (item) {
+        item.date = dt; item.amount = r.value; item.desc = desc; item.category = category; item.formula = formula;
+      } else {
+        // Place into matching month/year if date changed
+        const [yStr, mStr] = dt.split('-');
+        const targetYear = ensureBudgetYear(yStr || STATE.budgetYear);
+        const targetM = targetYear[String(Number(mStr) || cur.month)];
+        targetM.expenses.push({ id: genId('exp'), date: dt, amount: r.value, desc, category, formula });
+        if ($('beAlsoFirm') && $('beAlsoFirm').checked) {
+          STATE.db.firmExpenses.items.unshift({
+            id: genId('frm'), date: dt, amount: r.value, agent: desc || category,
+            hasVat: true, vatRate: STATE.db.settings.defaultVatRate || 20, type: 'счёт', writtenOff: false
+          });
+        }
+        if ($('beAlsoCar') && $('beAlsoCar').checked) {
+          STATE.db.carExpenses.unshift({
+            id: genId('car'), date: dt, amount: r.value, purpose: desc || category,
+            volume: null, note: '', mileage: null, formula
+          });
+        }
+      }
+      await saveVault(); close(); renderBudget(); toast('Трата сохранена');
+    };
+  });
+}
+
+/* ==================== TAB 2: INCOMES (2017–2026+, NO CRYPTO) ==================== */
+function renderIncomes() {
+  const years = Object.keys(STATE.db.incomes).sort();
+  if (!years.includes(STATE.incomeYear)) STATE.incomeYear = years[years.length - 1] || '2026';
+  const yObj = STATE.db.incomes[STATE.incomeYear];
+  const cols = yObj.columns;
+
+  const yearTotalsByYear = years.map(y => {
+    const o = STATE.db.incomes[y];
+    const sum = round2(o.months.reduce((a, m) => a + Object.values(m.values || {}).reduce((s, v) => s + (Number(v) || 0), 0), 0));
+    return { year: y, sum };
+  });
+  const curYearObj = yearTotalsByYear.find(x => x.year === STATE.incomeYear) || { sum: 0 };
+  const prevYearObj = yearTotalsByYear.find(x => x.year === String(Number(STATE.incomeYear) - 1));
+  const yoy = (prevYearObj && prevYearObj.sum > 0) ? ((curYearObj.sum - prevYearObj.sum) / prevYearObj.sum * 100) : null;
+
+  const colSums = {};
+  cols.forEach(c => { colSums[c.key] = round2(yObj.months.reduce((a, m) => a + (Number(m.values[c.key]) || 0), 0)); });
+  const sevaSum = round2(cols.filter(c => c.group === 'seva').reduce((a, c) => a + colSums[c.key], 0));
+  const sevaPct = curYearObj.sum > 0 ? (sevaSum / curYearObj.sum * 100) : 0;
+
+  // SVG Bar Chart across all years
+  const maxY = Math.max(...yearTotalsByYear.map(x => x.sum), 1);
+  const svgW = 680, svgH = 155, padB = 26, padT = 22, barGap = 10;
+  const barW = Math.max(24, Math.floor((svgW - 20) / yearTotalsByYear.length) - barGap);
+  const barsSvg = yearTotalsByYear.map((x, idx) => {
+    const h = Math.round((x.sum / maxY) * (svgH - padB - padT));
+    const bx = 12 + idx * (barW + barGap);
+    const by = svgH - padB - h;
+    const isSel = x.year === STATE.incomeYear;
+    const lbl = (x.sum / 1e6).toFixed(2) + 'М';
+    return `<g style="cursor:pointer" data-inc-yr="${esc(x.year)}">
+      <rect x="${bx}" y="${by}" width="${barW}" height="${Math.max(3,h)}" rx="5" fill="${isSel?'#2563eb':'#94a3b8'}" opacity="${isSel?'1':'0.65'}"/>
+      <text x="${bx + barW/2}" y="${by - 5}" text-anchor="middle" font-size="10" font-weight="700" fill="currentColor">${lbl}</text>
+      <text x="${bx + barW/2}" y="${svgH - 7}" text-anchor="middle" font-size="11" font-weight="${isSel?'800':'600'}" fill="currentColor">${esc(x.year)}</text>
+    </g>`;
+  }).join('');
+
+  // Cross-check with KUB & Firm for 2022+
+  let reconHtml = '';
+  if (!yObj.isArchive) {
+    const kubZp = round2(STATE.db.kubSafe.filter(x => (x.date||'').startsWith(STATE.incomeYear) && x.category === 'ЗП Усов').reduce((a,x)=>a+x.expense,0));
+    const kubPr = round2(STATE.db.kubSafe.filter(x => (x.date||'').startsWith(STATE.incomeYear) && x.category === 'Прибыль Усов').reduce((a,x)=>a+x.expense,0));
+    const firmSum = round2(STATE.db.firmExpenses.items.filter(x => (x.date||'').startsWith(STATE.incomeYear)).reduce((a,x)=>a+x.amount,0));
+    reconHtml = `<div class="card" style="background:var(--alt)">
+      <div style="font-size:12.5px;display:flex;flex-wrap:wrap;gap:14px;align-items:center">
+        <span class="b">🔗 Сверка за ${esc(STATE.incomeYear)} год:</span>
+        <span>Через фирму: <b class="money">${fmtRub(firmSum)}</b> (в Доходах «Покупки Стройрек»: <b class="money">${fmtRub(colSums.firm_buy||0)}</b>)</span>
+        <span>Сейф КУБ «ЗП Усов»: <b class="money">${fmtRub(kubZp)}</b></span>
+        <span>Сейф КУБ «Прибыль»: <b class="money">${fmtRub(kubPr)}</b></span>
+      </div>
+    </div>`;
+  }
+
+  $('mainView').innerHTML = `
+    <div class="phead">
+      <div>
+        <div class="ptitle">💰 Доходы — ${esc(STATE.incomeYear)} год</div>
+        <div class="mut" style="font-size:12px">Нажмите на любую сумму в таблице для быстрого редактирования (поддерживаются формулы)</div>
+      </div>
+      <div class="tbar">
+        <select id="iYearSel" class="inp">${years.map(y => `<option value="${esc(y)}" ${y===STATE.incomeYear?'selected':''}>${esc(y)} год</option>`).join('')}</select>
+        <button id="iAddYear" class="btn btn-pri btn-sm">+ Новый год</button>
+      </div>
+    </div>
+
+    <div class="kpis">
+      <div class="kpi hi">
+        <div class="klbl">Итого за ${esc(STATE.incomeYear)} год</div>
+        <div class="kval money pos">${fmtRub(curYearObj.sum)}</div>
+        <div class="ksub">${yoy !== null ? `${yoy>=0?'+':''}${yoy.toFixed(1)}% к ${Number(STATE.incomeYear)-1} г.` : 'Базовый год'}</div>
+      </div>
+      <div class="kpi">
+        <div class="klbl">В среднем в месяц</div>
+        <div class="kval money">${fmtRub(curYearObj.sum / 12)}</div>
+        <div class="ksub">По 12 месяцам</div>
+      </div>
+      <div class="kpi">
+        <div class="klbl">Итого Сева</div>
+        <div class="kval money">${fmtRub(sevaSum)}</div>
+        <div class="ksub">${sevaPct.toFixed(1)}% от всех доходов</div>
+      </div>
+      <div class="kpi">
+        <div class="klbl">Тася + семья / прочее</div>
+        <div class="kval money">${fmtRub(curYearObj.sum - sevaSum)}</div>
+        <div class="ksub">${(100 - sevaPct).toFixed(1)}% от всех доходов</div>
+      </div>
+    </div>
+
+    ${reconHtml}
+
+    <div class="card">
+      <div class="chead"><div class="ctitle">Помесячная таблица (${esc(STATE.incomeYear)})</div></div>
+      <div class="twrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Месяц</th>
+              ${cols.map(c => `<th class="tr">${esc(c.label)}</th>`).join('')}
+              <th class="tr">Итого Сева</th>
+              <th class="tr">Итого</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${yObj.months.map(m => {
+              const mSeva = round2(cols.filter(c => c.group==='seva').reduce((a,c)=>a+(Number(m.values[c.key])||0),0));
+              const mTot = round2(cols.reduce((a,c)=>a+(Number(m.values[c.key])||0),0));
+              return `<tr>
+                <td class="b">${MONTHS_RU[m.month-1]}</td>
+                ${cols.map(c => {
+                  const v = Number(m.values[c.key]) || 0;
+                  const f = m.formulas && m.formulas[c.key];
+                  return `<td class="tr money"><span class="cedit" title="${f ? '='+esc(f) : 'Нажмите для правки'}" data-im="${m.month}" data-ik="${esc(c.key)}">${v ? fmtNum(v) : '<span class="mut">—</span>'}</span></td>`;
+                }).join('')}
+                <td class="tr b money">${fmtNum(mSeva)}</td>
+                <td class="tr b money pos">${fmtNum(mTot)}</td>
+              </tr>`;
+            }).join('')}
+            <tr style="border-top:2px solid var(--brd);background:var(--alt)">
+              <td class="b">Итого, ₽</td>
+              ${cols.map(c => `<td class="tr b money">${fmtNum(colSums[c.key])}</td>`).join('')}
+              <td class="tr b money">${fmtNum(sevaSum)}</td>
+              <td class="tr b money pos">${fmtNum(curYearObj.sum)}</td>
+            </tr>
+            <tr style="background:var(--alt)">
+              <td class="mut">Доля, %</td>
+              ${cols.map(c => `<td class="tr mut">${curYearObj.sum ? (colSums[c.key]/curYearObj.sum*100).toFixed(1)+'%' : '—'}</td>`).join('')}
+              <td class="tr mut b">${sevaPct.toFixed(1)}%</td>
+              <td class="tr mut b">100%</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="chead"><div class="ctitle">Динамика доходов 2017–${years[years.length-1]} (нажмите на столбец для выбора года)</div></div>
+      <div style="overflow-x:auto">
+        <svg viewBox="0 0 ${svgW} ${svgH}" style="width:100%;max-width:740px;height:auto;display:block">${barsSvg}</svg>
+      </div>
+    </div>
+  `;
+
+  $('iYearSel').onchange = (e) => { STATE.incomeYear = e.target.value; renderIncomes(); };
+  $('iAddYear').onclick = async () => {
+    const nextY = String(Math.max(...years.map(Number)) + 1);
+    const incCols = [
+      { key: 'firm_buy', label: 'Покупки Стройрек', group: 'seva' },
+      { key: 'firm_zp', label: 'ЗП Стройрек', group: 'seva' },
+      { key: 'firm_profit', label: 'Прибыль Стройрек', group: 'seva' },
+      { key: 'other', label: 'Прочее', group: 'other' },
+      { key: 'tasya', label: 'Тася', group: 'family' },
+      { key: 'kids_soc', label: 'Детям Соц', group: 'family' },
+      { key: 'kids_rel', label: 'Детям родств', group: 'family' },
+      { key: 'parents', label: 'Родители', group: 'family' }
+    ];
+    STATE.db.incomes[nextY] = {
+      year: Number(nextY), isArchive: false, columns: incCols,
+      months: Array.from({ length: 12 }, (_, idx) => ({
+        month: idx + 1, values: Object.fromEntries(incCols.map(c => [c.key, 0])), formulas: {}, note: ''
+      }))
+    };
+    STATE.incomeYear = nextY;
+    await saveVault(); renderIncomes(); toast('Добавлен ' + nextY + ' год');
+  };
+  document.querySelectorAll('[data-inc-yr]').forEach(g => g.onclick = () => {
+    STATE.incomeYear = g.dataset.incYr; renderIncomes();
+  });
+  document.querySelectorAll('[data-im]').forEach(sp => sp.onclick = () => {
+    const mNum = Number(sp.dataset.im);
+    const key = sp.dataset.ik;
+    const col = cols.find(c => c.key === key);
+    const mRow = yObj.months.find(x => x.month === mNum);
+    const curVal = mRow.values[key] || 0;
+    const curF = (mRow.formulas && mRow.formulas[key]) || '';
+    openModal(`${MONTHS_RU[mNum-1]} ${STATE.incomeYear} — ${col.label}`, `
+      <div class="fld">
+        <label>Сумма или формула сложения (например: 15000+5568)</label>
+        <input id="icVal" class="inp" value="${esc(curF || curVal || '')}" placeholder="0">
+        <div id="icHint" class="chint"></div>
+      </div>
+      <div class="mfoot"><button id="icSave" class="btn btn-pri">Сохранить</button></div>
+    `, (close) => {
+      bindCalcPreview($('icVal'), $('icHint'));
+      $('icVal').focus();
+      $('icSave').onclick = async () => {
+        const raw = $('icVal').value.trim();
+        const r = safeEvalMath(raw);
+        if (!r.ok) { toast('Ошибка в формуле', 'err'); return; }
+        mRow.values[key] = r.value;
+        if (!mRow.formulas) mRow.formulas = {};
+        const clean = raw.replace(/^=/,'');
+        if (/[+\-*/()]/.test(clean)) mRow.formulas[key] = clean;
+        else delete mRow.formulas[key];
+        await saveVault(); close(); renderIncomes(); toast('Обновлено');
+      };
+    });
+  });
+}
+
+
+/* ==================== CROSS-LINK HELPERS ==================== */
+function addToIncomeCell(dateStr, colKey, amount, addFormulaStr = '') {
+  if (!dateStr || !amount) return;
+  const [yStr, mStr] = dateStr.split('-');
+  const mNum = Number(mStr);
+  if (!yStr || !mNum || mNum < 1 || mNum > 12) return;
+  if (!STATE.db.incomes[yStr]) {
+    const incCols = [
+      { key: 'firm_buy', label: 'Покупки Стройрек', group: 'seva' },
+      { key: 'firm_zp', label: 'ЗП Стройрек', group: 'seva' },
+      { key: 'firm_profit', label: 'Прибыль Стройрек', group: 'seva' },
+      { key: 'other', label: 'Прочее', group: 'other' },
+      { key: 'tasya', label: 'Тася', group: 'family' },
+      { key: 'kids_soc', label: 'Детям Соц', group: 'family' },
+      { key: 'kids_rel', label: 'Детям родств', group: 'family' },
+      { key: 'parents', label: 'Родители', group: 'family' }
+    ];
+    STATE.db.incomes[yStr] = {
+      year: Number(yStr), isArchive: false, columns: incCols,
+      months: Array.from({ length: 12 }, (_, idx) => ({
+        month: idx + 1, values: Object.fromEntries(incCols.map(c => [c.key, 0])), formulas: {}, note: ''
+      }))
+    };
+  }
+  const yObj = STATE.db.incomes[yStr];
+  const mRow = yObj.months.find(x => x.month === mNum);
+  if (!mRow) return;
+  const prev = Number(mRow.values[colKey]) || 0;
+  mRow.values[colKey] = round2(prev + amount);
+  if (!mRow.formulas) mRow.formulas = {};
+  const prevF = mRow.formulas[colKey] || (prev ? String(prev) : '');
+  const part = addFormulaStr || String(amount);
+  mRow.formulas[colKey] = prevF ? (prevF + '+' + part) : part;
+}
+
+function addToBudgetFirmReturn(dateStr, amount) {
+  if (!dateStr || !amount) return;
+  const [yStr, mStr] = dateStr.split('-');
+  const mNum = Number(mStr);
+  if (!yStr || !mNum || mNum < 1 || mNum > 12) return;
+  const bYr = ensureBudgetYear(yStr);
+  const rec = bYr[String(mNum)];
+  rec.returnsFirm = round2((rec.returnsFirm || 0) + amount);
+}
+
+/* ==================== TAB 3: KUB SAFE ==================== */
+const KUB_CATS = ['Проект / приход','Проект','Нал партнёры','ЗП Усов','Прибыль Усов','Компенсация НДС','Авто / поездки','Командировка','ЗП сотрудники','Офис','Расходы / прочее','Начальный остаток'];
+
+function renderKub() {
+  const all = STATE.db.kubSafe || [];
+  const totalIncAll = round2(all.reduce((a, x) => a + (Number(x.income) || 0), 0));
+  const totalExpAll = round2(all.reduce((a, x) => a + (Number(x.expense) || 0), 0));
+  const totalBalAll = round2(totalIncAll - totalExpAll);
+
+  const years = [...new Set(all.map(x => (x.date || '').slice(0, 4)).filter(Boolean))].sort().reverse();
+  const q = STATE.kubSearch.trim().toLowerCase();
+  const filtered = all.filter(x => {
+    if (STATE.kubYear !== 'all' && !(x.date || '').startsWith(STATE.kubYear)) return false;
+    if (STATE.kubCat !== 'all' && (x.category || '') !== STATE.kubCat) return false;
+    if (q) {
+      const hay = `${x.date} ${x.desc} ${x.category} ${x.counterparty} ${x.note}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  }).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+
+  const fInc = round2(filtered.reduce((a, x) => a + (Number(x.income) || 0), 0));
+  const fExp = round2(filtered.reduce((a, x) => a + (Number(x.expense) || 0), 0));
+
+  // Partner / counterparty summary
+  const cpMap = {};
+  for (const x of all) {
+    const cp = (x.counterparty || '').trim();
+    if (!cp) continue;
+    if (!cpMap[cp]) cpMap[cp] = { inc: 0, exp: 0, cnt: 0 };
+    cpMap[cp].inc = round2(cpMap[cp].inc + (Number(x.income) || 0));
+    cpMap[cp].exp = round2(cpMap[cp].exp + (Number(x.expense) || 0));
+    cpMap[cp].cnt++;
+  }
+  const cpRows = Object.entries(cpMap).sort((a, b) => (b[1].inc + b[1].exp) - (a[1].inc + a[1].exp));
+
+  $('mainView').innerHTML = `
+    <div class="phead">
+      <div>
+        <div class="ptitle">🔐 Сейф КУБ — корпоративная касса</div>
+        <div class="mut" style="font-size:12px">Проектные приходы, расчёты с партнёрами, ЗП и компенсации Авто (${STATE.db.settings.autoRatePerKm || 30} ₽/км)</div>
+      </div>
+      <div class="tbar">
+        <button id="kAddAuto" class="btn btn-ok btn-sm">🚗 + Поездка Авто</button>
+        <button id="kAddOp" class="btn btn-pri btn-sm">+ Операция</button>
+      </div>
+    </div>
+
+    <div class="kpis">
+      <div class="kpi hi">
+        <div class="klbl">Остаток в сейфе (всего)</div>
+        <div class="kval money ${totalBalAll>=0?'pos':'neg'}">${fmtRub(totalBalAll)}</div>
+        <div class="ksub">Всего записей: ${all.length}</div>
+      </div>
+      <div class="kpi">
+        <div class="klbl">Приход (фильтр)</div>
+        <div class="kval money pos">+${fmtRub(fInc)}</div>
+        <div class="ksub">Всего: ${fmtRub(totalIncAll)}</div>
+      </div>
+      <div class="kpi">
+        <div class="klbl">Списание (фильтр)</div>
+        <div class="kval money neg">−${fmtRub(fExp)}</div>
+        <div class="ksub">Всего: ${fmtRub(totalExpAll)}</div>
+      </div>
+      <div class="kpi">
+        <div class="klbl">Сальдо фильтра</div>
+        <div class="kval money ${(fInc-fExp)>=0?'pos':'neg'}">${fmtRub(fInc - fExp)}</div>
+        <div class="ksub">Показано: ${filtered.length} из ${all.length}</div>
+      </div>
+    </div>
+
+    <details class="card">
+      <summary class="ctitle" style="cursor:pointer;list-style:none;display:flex;justify-content:space-between;align-items:center">
+        <span>🤝 Сверка по партнёрам и контрагентам (${cpRows.length})</span>
+        <span class="mut" style="font-size:12px">Нажмите, чтобы развернуть ▾</span>
+      </summary>
+      <div class="twrap" style="margin-top:10px">
+        <table>
+          <thead><tr><th>Контрагент</th><th class="tr">Операций</th><th class="tr">Приход в сейф</th><th class="tr">Списание из сейфа</th><th class="tr">Сальдо</th></tr></thead>
+          <tbody>
+            ${cpRows.map(([name, s]) => {
+              const net = round2(s.inc - s.exp);
+              return `<tr style="cursor:pointer" data-cp-filter="${esc(name)}">
+                <td class="b">${esc(name)}</td>
+                <td class="tr">${s.cnt}</td>
+                <td class="tr money pos">${fmtRub(s.inc)}</td>
+                <td class="tr money neg">${fmtRub(s.exp)}</td>
+                <td class="tr b money ${net>=0?'pos':'neg'}">${fmtRub(net)}</td>
+              </tr>`;
+            }).join('')}
+          </tbody>
+        </table>
+      </div>
+    </details>
+
+    <div class="card">
+      <div class="tbar" style="margin-bottom:11px">
+        <select id="kYear" class="inp">
+          <option value="all">Все годы</option>
+          ${years.map(y => `<option value="${esc(y)}" ${STATE.kubYear===y?'selected':''}>${esc(y)}</option>`).join('')}
+        </select>
+        <select id="kCat" class="inp">
+          <option value="all">Все категории</option>
+          ${KUB_CATS.map(c => `<option value="${esc(c)}" ${STATE.kubCat===c?'selected':''}>${esc(c)}</option>`).join('')}
+        </select>
+        <input id="kSearch" class="inp" style="flex:1;min-width:160px" placeholder="Поиск по проекту, партнёру, описанию..." value="${esc(STATE.kubSearch)}">
+        ${(STATE.kubYear!=='all'||STATE.kubCat!=='all'||STATE.kubSearch)?'<button id="kReset" class="btn btn-out btn-sm">Сброс</button>':''}
+      </div>
+
+      <div class="twrap">
+        <table>
+          <thead><tr><th>Дата</th><th>Назначение / Категория</th><th class="tr">Приход</th><th class="tr">Списание</th><th style="width:74px"></th></tr></thead>
+          <tbody>
+            ${filtered.slice(0, 250).map(x => `
+              <tr>
+                <td style="white-space:nowrap">${esc(x.date)}</td>
+                <td>
+                  <div class="b">${esc(x.desc || '—')}${x.reconciled ? ' <span class="bdg bdg-b" title="Взаимозачёт (*)">*</span>' : ''}</div>
+                  <div style="font-size:11.5px;margin-top:2px">
+                    <span class="bdg">${esc(x.category || 'Прочее')}</span>
+                    ${x.counterparty ? `<span class="mut" style="margin-left:5px">${esc(x.counterparty)}</span>` : ''}
+                    ${x.formula ? `<span class="mut" style="margin-left:5px">=${esc(x.formula)}</span>` : ''}
+                    ${x.note ? `<div class="mut">${esc(x.note)}</div>` : ''}
+                  </div>
+                </td>
+                <td class="tr money pos b">${x.income ? '+' + fmtNum(x.income) : ''}</td>
+                <td class="tr money neg b">${x.expense ? '−' + fmtNum(x.expense) : ''}</td>
+                <td class="tr">
+                  <button class="btn btn-xs btn-out" data-k-edit="${esc(x.id)}">✏️</button>
+                  <button class="btn btn-xs btn-out" data-k-del="${esc(x.id)}">🗑</button>
+                </td>
+              </tr>`).join('')}
+            ${filtered.length > 250 ? `<tr><td colspan="5" class="mut">Показаны последние 250 записей из ${filtered.length}. Уточните фильтр для просмотра остальных.</td></tr>` : ''}
+            ${!filtered.length ? '<tr><td colspan="5" class="mut">Операций не найдено</td></tr>' : ''}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+
+  $('kYear').onchange = (e) => { STATE.kubYear = e.target.value; renderKub(); };
+  $('kCat').onchange = (e) => { STATE.kubCat = e.target.value; renderKub(); };
+  $('kSearch').oninput = (e) => { STATE.kubSearch = e.target.value; renderKub(); };
+  if ($('kReset')) $('kReset').onclick = () => { STATE.kubYear = 'all'; STATE.kubCat = 'all'; STATE.kubSearch = ''; renderKub(); };
+  document.querySelectorAll('[data-cp-filter]').forEach(tr => tr.onclick = () => {
+    STATE.kubSearch = tr.dataset.cpFilter; STATE.kubCat = 'all'; renderKub();
+  });
+
+  $('kAddAuto').onclick = () => openKubAutoModal();
+  $('kAddOp').onclick = () => openKubModal(null);
+  document.querySelectorAll('[data-k-edit]').forEach(b => b.onclick = () => {
+    const it = all.find(x => x.id === b.dataset.kEdit);
+    if (it) openKubModal(it);
+  });
+  document.querySelectorAll('[data-k-del]').forEach(b => b.onclick = async () => {
+    if (!confirm('Удалить операцию из Сейфа КУБ?')) return;
+    STATE.db.kubSafe = all.filter(x => x.id !== b.dataset.kDel);
+    await saveVault(); renderKub();
+  });
+}
+
+function openKubAutoModal() {
+  const rate = Number(STATE.db.settings.autoRatePerKm) || 30;
+  const routes = STATE.db.settings.autoRoutes || [];
+  openModal('🚗 Компенсация поездки (Авто → Сейф КУБ)', `
+    <div style="font-size:12px;color:var(--mut);margin-bottom:8px">Быстрый выбор маршрута (ставка: <b>${rate} ₽/км</b>):</div>
+    <div class="pgrid">
+      ${routes.map((rt, i) => `<button type="button" class="pbtn" data-rt="${i}">${esc(rt.label)}</button>`).join('')}
+    </div>
+    <div class="frow">
+      <div class="fld"><label>Дата</label><input id="kaDate" type="date" class="inp" value="${todayIso()}"></div>
+      <div class="fld"><label>Тариф, ₽/км</label><input id="kaRate" type="number" step="1" class="inp" value="${rate}"></div>
+    </div>
+    <div class="frow">
+      <div class="fld"><label>Пробег (км или формула)</label><input id="kaKm" class="inp" placeholder="например: 20.3+7.1*2 или 15.3"></div>
+      <div class="fld"><label>Доплата (парковка/ЗСД, ₽)</label><input id="kaExtra" class="inp" value="0" placeholder="0"></div>
+    </div>
+    <label class="chk"><input type="checkbox" id="kaRound"> Умножить километраж на 2 (туда и обратно)</label>
+    <div class="fld"><label>Назначение</label><input id="kaDesc" class="inp" value="Авто"></div>
+    <div class="card" style="background:var(--pris);border-color:var(--pri);padding:10px 12px;margin-bottom:10px">
+      <div style="font-size:12px;color:var(--mut)">Итого к списанию из Сейфа КУБ:</div>
+      <div id="kaTotal" style="font-size:20px;font-weight:800;color:var(--pri)">0,00 ₽</div>
+      <div id="kaFormula" style="font-size:11.5px;color:var(--mut)"></div>
+    </div>
+    <label class="chk"><input type="checkbox" id="kaToBudget" checked> Автоматически прибавить к «Возвраты Стройрек» в Бюджете</label>
+    <div class="mfoot"><button id="kaSave" class="btn btn-ok">Сохранить поездку</button></div>
+  `, (close) => {
+    let lastCalc = { total: 0, formula: '' };
+    const recalc = () => {
+      const kmRes = safeEvalMath($('kaKm').value);
+      const exRes = safeEvalMath($('kaExtra').value);
+      const rtVal = Number($('kaRate').value) || 0;
+      const mult = $('kaRound').checked ? 2 : 1;
+      if (!kmRes.ok || !exRes.ok) { $('kaTotal').textContent = 'Ошибка формулы'; lastCalc = { total: 0, formula: '' }; return; }
+      const total = round2(kmRes.value * mult * rtVal + exRes.value);
+      let fStr = `(${kmRes.expr || 0})`;
+      if (mult === 2) fStr += '*2';
+      fStr += `*${rtVal}`;
+      if (exRes.value) fStr += `+${exRes.value}`;
+      lastCalc = { total, formula: fStr };
+      $('kaTotal').textContent = fmtRub(total);
+      $('kaFormula').textContent = '=' + fStr;
+    };
+    document.querySelectorAll('[data-rt]').forEach(btn => btn.onclick = () => {
+      const rt = routes[Number(btn.dataset.rt)];
+      $('kaKm').value = rt.expr;
+      $('kaRound').checked = false;
+      recalc();
+    });
+    ['kaKm','kaExtra','kaRate','kaRound'].forEach(id => $(id).addEventListener('input', recalc));
+    $('kaRound').addEventListener('change', recalc);
+    recalc();
+
+    $('kaSave').onclick = async () => {
+      if (lastCalc.total <= 0) { toast('Введите километраж', 'err'); return; }
+      const dt = $('kaDate').value || todayIso();
+      STATE.db.kubSafe.unshift({
+        id: genId('kub'),
+        date: dt,
+        income: 0,
+        expense: lastCalc.total,
+        desc: $('kaDesc').value.trim() || 'Авто',
+        category: 'Авто / поездки',
+        counterparty: 'Усов',
+        formula: lastCalc.formula,
+        note: '',
+        reconciled: false
+      });
+      if ($('kaToBudget').checked) addToBudgetFirmReturn(dt, lastCalc.total);
+      await saveVault(); close(); renderKub(); toast('Поездка добавлена (' + fmtRub(lastCalc.total) + ')');
+    };
+  });
+}
+
+function openKubModal(item) {
+  const isInc = item ? (item.income > 0 && item.expense === 0) : false;
+  openModal(item ? 'Редактировать операцию Сейфа КУБ' : 'Новая операция в Сейфе КУБ', `
+    <div class="frow">
+      <div class="fld"><label>Тип операции</label>
+        <select id="kmDir" class="inp">
+          <option value="expense" ${!isInc?'selected':''}>Списание (расход из сейфа)</option>
+          <option value="income" ${isInc?'selected':''}>Приход (внесение в сейф)</option>
+        </select>
+      </div>
+      <div class="fld"><label>Дата</label><input id="kmDate" type="date" class="inp" value="${esc(item ? item.date : todayIso())}"></div>
+    </div>
+    <div class="fld"><label>Сумма (поддерживает формулы)</label><input id="kmAmt" class="inp" value="${esc(item ? (item.formula || (item.income || item.expense)) : '')}" placeholder="50000"><div id="kmHint" class="chint"></div></div>
+    <div class="fld"><label>Назначение</label><input id="kmDesc" class="inp" value="${esc(item ? item.desc : '')}" placeholder="ЗП Усов, НалКорсак, Храм Юрюзань..."></div>
+    <div class="frow">
+      <div class="fld"><label>Категория</label><select id="kmCat" class="inp">${KUB_CATS.map(c => `<option ${item && item.category===c?'selected':''}>${c}</option>`).join('')}</select></div>
+      <div class="fld"><label>Контрагент / Партнёр</label><input id="kmCp" class="inp" value="${esc(item ? item.counterparty : '')}" placeholder="Корсак, Садковский, Усов..."></div>
+    </div>
+    <div class="fld"><label>Примечание</label><input id="kmNote" class="inp" value="${esc(item ? item.note : '')}"></div>
+    <label class="chk"><input type="checkbox" id="kmRec" ${item && item.reconciled?'checked':''}> Пометка взаимозачёта (*)</label>
+    ${!item ? `
+      <div id="kmLinks" style="margin-top:8px">
+        <label class="chk hidden" id="kmLinkIncWrap"><input type="checkbox" id="kmLinkInc" checked> Автоматически добавить в «Доходы» (ЗП / Прибыль Стройрек)</label>
+        <label class="chk hidden" id="kmLinkVatWrap"><input type="checkbox" id="kmLinkVat" checked> Списать все открытые НДС-позиции в «Через фирму»</label>
+        <label class="chk hidden" id="kmLinkBudWrap"><input type="checkbox" id="kmLinkBud"> Прибавить к «Возвраты Стройрек» в Бюджете</label>
+      </div>
+    ` : ''}
+    <div class="mfoot"><button id="kmSave" class="btn btn-pri">Сохранить</button></div>
+  `, (close) => {
+    bindCalcPreview($('kmAmt'), $('kmHint'));
+    const syncLinksUi = () => {
+      if (item) return;
+      const cat = $('kmCat').value;
+      const dir = $('kmDir').value;
+      $('kmLinkIncWrap').classList.toggle('hidden', !(dir === 'expense' && (cat === 'ЗП Усов' || cat === 'Прибыль Усов' || cat === 'Компенсация НДС')));
+      $('kmLinkVatWrap').classList.toggle('hidden', !(dir === 'expense' && cat === 'Компенсация НДС'));
+      $('kmLinkBudWrap').classList.toggle('hidden', !(dir === 'expense' && (cat === 'Авто / поездки' || cat === 'Расходы / прочее' || cat === 'Командировка')));
+    };
+    $('kmCat').onchange = syncLinksUi;
+    $('kmDir').onchange = syncLinksUi;
+    syncLinksUi();
+
+    $('kmSave').onclick = async () => {
+      const r = safeEvalMath($('kmAmt').value);
+      if (!r.ok || r.value <= 0) { toast('Укажите корректную сумму', 'err'); return; }
+      const dt = $('kmDate').value || todayIso();
+      const dir = $('kmDir').value;
+      const cat = $('kmCat').value;
+      const raw = $('kmAmt').value.trim().replace(/^=/,'');
+      const formula = /[+\-*/()]/.test(raw) ? raw : '';
+      const obj = {
+        id: item ? item.id : genId('kub'),
+        date: dt,
+        income: dir === 'income' ? r.value : 0,
+        expense: dir === 'expense' ? r.value : 0,
+        desc: $('kmDesc').value.trim(),
+        category: cat,
+        counterparty: $('kmCp').value.trim(),
+        formula,
+        note: $('kmNote').value.trim(),
+        reconciled: $('kmRec').checked
+      };
+      if (item) {
+        Object.assign(item, obj);
+      } else {
+        STATE.db.kubSafe.unshift(obj);
+        if ($('kmLinkInc') && !$('kmLinkIncWrap').classList.contains('hidden') && $('kmLinkInc').checked) {
+          const col = cat === 'Прибыль Усов' ? 'firm_profit' : 'firm_zp';
+          addToIncomeCell(dt, col, r.value);
+        }
+        if ($('kmLinkVat') && !$('kmLinkVatWrap').classList.contains('hidden') && $('kmLinkVat').checked) {
+          STATE.db.firmExpenses.items.forEach(fi => { if (!fi.writtenOff) fi.writtenOff = true; });
+        }
+        if ($('kmLinkBud') && !$('kmLinkBudWrap').classList.contains('hidden') && $('kmLinkBud').checked) {
+          addToBudgetFirmReturn(dt, r.value);
+        }
+      }
+      await saveVault(); close(); renderKub(); toast('Операция сохранена');
+    };
+  });
+}
+
+/* ==================== TAB 4: FIRM EXPENSES & VAT CALCULATOR ==================== */
+function calcFirmVat(item) {
+  if (!item.hasVat) return 0;
+  const rate = Number(item.vatRate) || 20;
+  return round2(item.amount * rate / (100 + rate));
+}
+
+function renderFirm() {
+  const items = STATE.db.firmExpenses.items || [];
+  const totalSpend = round2(items.reduce((a, x) => a + (Number(x.amount) || 0), 0));
+  const totalVat = round2(items.reduce((a, x) => a + calcFirmVat(x), 0));
+  const openItems = items.filter(x => !x.writtenOff);
+  const openVat = round2(openItems.reduce((a, x) => a + calcFirmVat(x), 0));
+  const openSpend = round2(openItems.reduce((a, x) => a + (Number(x.amount) || 0), 0));
+  const kubVatPaid = round2((STATE.db.kubSafe || []).filter(x => x.category === 'Компенсация НДС').reduce((a, x) => a + x.expense, 0));
+
+  const q = STATE.firmSearch.trim().toLowerCase();
+  const filtered = items.filter(x => {
+    if (STATE.firmFilter === 'open' && x.writtenOff) return false;
+    if (STATE.firmFilter === 'settled' && !x.writtenOff) return false;
+    if (q && !`${x.date} ${x.agent} ${x.type}`.toLowerCase().includes(q)) return false;
+    return true;
+  }).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+
+  const c = STATE.db.firmExpenses.calculator || { D1:0,D2:0,D3:0,D4:0,R1:0,R2:0,R3:0,RU_NDS:0,RU:0,RK_NDS:0,RK:0,ZP1:0,ZP2:0,NDS:0.2,K1:1,K2:0.94 };
+
+  $('mainView').innerHTML = `
+    <div class="phead">
+      <div>
+        <div class="ptitle">🏢 Личные расходы через фирму</div>
+        <div class="mut" style="font-size:12px">Учёт НДС, списание чекбоксом вместо заливки цветом и калькулятор прибыли (Лист1)</div>
+      </div>
+      <div class="tbar">
+        ${openItems.length ? `<button id="fSettleAll" class="btn btn-out btn-sm">✅ Списать открытые (${openItems.length})</button>` : ''}
+        <button id="fAdd" class="btn btn-pri btn-sm">+ Покупка</button>
+      </div>
+    </div>
+
+    <div class="kpis">
+      <div class="kpi hi">
+        <div class="klbl">НДС к компенсации (не списано)</div>
+        <div class="kval money pos">${fmtRub(openVat)}</div>
+        <div class="ksub">${openItems.length} открытых позиций на ${fmtRub(openSpend)}</div>
+      </div>
+      <div class="kpi">
+        <div class="klbl">Начислено НДС всего</div>
+        <div class="kval money">${fmtRub(totalVat)}</div>
+        <div class="ksub">Из ${items.length} покупок</div>
+      </div>
+      <div class="kpi">
+        <div class="klbl">Выплачено НДС (Сейф КУБ)</div>
+        <div class="kval money">${fmtRub(kubVatPaid)}</div>
+        <div class="ksub">Разница всего: ${fmtRub(totalVat - kubVatPaid)}</div>
+      </div>
+      <div class="kpi">
+        <div class="klbl">Всего покупок через фирму</div>
+        <div class="kval money">${fmtRub(totalSpend)}</div>
+        <div class="ksub">Списано: ${items.length - openItems.length} шт.</div>
+      </div>
+    </div>
+
+    <details class="card">
+      <summary class="ctitle" style="cursor:pointer;list-style:none;display:flex;justify-content:space-between;align-items:center">
+        <span>🧮 Калькулятор прибыли и компенсации НДС (Лист1)</span>
+        <span class="mut" style="font-size:12px">Развернуть ▾</span>
+      </summary>
+      <div style="margin-top:12px" id="firmCalcBox">
+        <div class="g3">
+          <div class="fld"><label>Д1 (с НДС)</label><input class="inp fci" data-ck="D1" value="${c.D1}"></div>
+          <div class="fld"><label>Д2</label><input class="inp fci" data-ck="D2" value="${c.D2}"></div>
+          <div class="fld"><label>Д3 (×К2)</label><input class="inp fci" data-ck="D3" value="${c.D3}"></div>
+          <div class="fld"><label>Д4</label><input class="inp fci" data-ck="D4" value="${c.D4}"></div>
+          <div class="fld"><label>Р1 (с НДС)</label><input class="inp fci" data-ck="R1" value="${c.R1}"></div>
+          <div class="fld"><label>Р2</label><input class="inp fci" data-ck="R2" value="${c.R2}"></div>
+          <div class="fld"><label>Р3</label><input class="inp fci" data-ck="R3" value="${c.R3}"></div>
+          <div class="fld"><label>РУ_НДС (личные с НДС)</label><input class="inp fci" data-ck="RU_NDS" value="${c.RU_NDS}"></div>
+          <div class="fld"><label>РУ (личные без НДС)</label><input class="inp fci" data-ck="RU" value="${c.RU}"></div>
+          <div class="fld"><label>РК_НДС</label><input class="inp fci" data-ck="RK_NDS" value="${c.RK_NDS}"></div>
+          <div class="fld"><label>РК</label><input class="inp fci" data-ck="RK" value="${c.RK}"></div>
+          <div class="fld"><label>ЗП1 / ЗП2</label><div style="display:flex;gap:6px"><input class="inp fci" data-ck="ZP1" value="${c.ZP1}" style="width:50%"><input class="inp fci" data-ck="ZP2" value="${c.ZP2}" style="width:50%"></div></div>
+          <div class="fld"><label>НДС (доля, напр. 0.2)</label><input class="inp fci" data-ck="NDS" value="${c.NDS}"></div>
+          <div class="fld"><label>К1</label><input class="inp fci" data-ck="K1" value="${c.K1}"></div>
+          <div class="fld"><label>К2</label><input class="inp fci" data-ck="K2" value="${c.K2}"></div>
+        </div>
+        <div class="kpis" style="margin-top:8px;margin-bottom:8px" id="firmCalcOut"></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button id="fcFillOpen" class="btn btn-out btn-sm">📥 Подставить несписанные (РУ_НДС = ${fmtNum(openSpend)})</button>
+          <button id="fcSave" class="btn btn-pri btn-sm">💾 Сохранить параметры</button>
+        </div>
+      </div>
+    </details>
+
+    <div class="card">
+      <div class="tbar" style="margin-bottom:10px">
+        <select id="fFilter" class="inp">
+          <option value="all" ${STATE.firmFilter==='all'?'selected':''}>Все (${items.length})</option>
+          <option value="open" ${STATE.firmFilter==='open'?'selected':''}>Не списанные (${openItems.length})</option>
+          <option value="settled" ${STATE.firmFilter==='settled'?'selected':''}>Списанные (${items.length - openItems.length})</option>
+        </select>
+        <input id="fSearch" class="inp" style="flex:1;min-width:160px" placeholder="Поиск по агенту, товару, типу..." value="${esc(STATE.firmSearch)}">
+      </div>
+      <div class="twrap">
+        <table>
+          <thead><tr><th style="width:42px">Спис.</th><th>Дата</th><th>Агент / Назначение</th><th>Тип</th><th class="tr">Сумма</th><th class="tr">НДС</th><th class="tr">Компенс. НДС</th><th style="width:70px"></th></tr></thead>
+          <tbody>
+            ${filtered.map(x => `
+              <tr class="${x.writtenOff?'settled':''}">
+                <td><input type="checkbox" ${x.writtenOff?'checked':''} data-f-chk="${esc(x.id)}" style="width:16px;height:16px;accent-color:var(--grn);cursor:pointer"></td>
+                <td style="white-space:nowrap">${esc(x.date)}</td>
+                <td class="b">${esc(x.agent)}</td>
+                <td><span class="bdg">${esc(x.type)}</span></td>
+                <td class="tr money b">${fmtNum(x.amount)}</td>
+                <td class="tr">${x.hasVat ? `<span class="bdg bdg-g">${x.vatRate||20}%</span>` : '<span class="bdg">нет</span>'}</td>
+                <td class="tr money ${x.hasVat?'pos b':'mut'}">${fmtNum(calcFirmVat(x))}</td>
+                <td class="tr">
+                  <button class="btn btn-xs btn-out" data-f-edit="${esc(x.id)}">✏️</button>
+                  <button class="btn btn-xs btn-out" data-f-del="${esc(x.id)}">🗑</button>
+                </td>
+              </tr>`).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+
+  const updateCalcUi = () => {
+    const k = {};
+    document.querySelectorAll('.fci').forEach(inp => {
+      const r = safeEvalMath(inp.value);
+      k[inp.dataset.ck] = r.ok ? r.value : 0;
+    });
+    const d = 1 / (1 + (k.NDS || 0));
+    const pI = round2((d*k.D1 + k.D2 - d*k.R1 - k.R2 - k.ZP1) * k.K1 + k.D3*k.K2 + k.D4 - k.R3 - k.ZP2);
+    const pR = round2((d*k.D1 + k.D2 - d*k.R1 - k.R2 - k.ZP1 - d*k.RU_NDS - k.RU - d*k.RK_NDS - k.RK) * k.K1 + k.D3*k.K2 + k.D4 - k.R3 - k.ZP2);
+    const s4 = round2((d*k.RU_NDS + k.RU + d*k.RK_NDS + k.RK) * k.K1);
+    const s5 = round2((k.RU_NDS + k.RU + k.RK_NDS + k.RK) - s4);
+    $('firmCalcOut').innerHTML = `
+      <div class="kpi"><div class="klbl">П_И (исходная)</div><div class="kval money">${fmtRub(pI)}</div></div>
+      <div class="kpi"><div class="klbl">П_Р (расчётная)</div><div class="kval money">${fmtRub(pR)}</div></div>
+      <div class="kpi"><div class="klbl">Списано (S4)</div><div class="kval money">${fmtRub(s4)}</div></div>
+      <div class="kpi hi"><div class="klbl">Экономия / НДС (S5)</div><div class="kval money pos">${fmtRub(s5)}</div></div>
+    `;
+    return k;
+  };
+  document.querySelectorAll('.fci').forEach(inp => inp.addEventListener('input', updateCalcUi));
+  updateCalcUi();
+
+  $('fcFillOpen').onclick = () => {
+    const openVatSum = round2(openItems.filter(x => x.hasVat).reduce((a,x)=>a+x.amount,0));
+    const openNoVatSum = round2(openItems.filter(x => !x.hasVat).reduce((a,x)=>a+x.amount,0));
+    document.querySelector('[data-ck="RU_NDS"]').value = openVatSum;
+    document.querySelector('[data-ck="RU"]').value = openNoVatSum;
+    updateCalcUi();
+  };
+  $('fcSave').onclick = async () => {
+    STATE.db.firmExpenses.calculator = updateCalcUi();
+    await saveVault(); toast('Параметры калькулятора сохранены');
+  };
+
+  $('fFilter').onchange = (e) => { STATE.firmFilter = e.target.value; renderFirm(); };
+  $('fSearch').oninput = (e) => { STATE.firmSearch = e.target.value; renderFirm(); };
+  $('fAdd').onclick = () => openFirmModal(null);
+  if ($('fSettleAll')) $('fSettleAll').onclick = async () => {
+    if (!confirm(`Отметить все ${openItems.length} открытых записей (НДС ${fmtRub(openVat)}) как списанные?`)) return;
+    openItems.forEach(x => { x.writtenOff = true; });
+    await saveVault(); renderFirm(); toast('Все открытые позиции списаны');
+  };
+  document.querySelectorAll('[data-f-chk]').forEach(chk => chk.onchange = async () => {
+    const it = items.find(x => x.id === chk.dataset.fChk);
+    if (it) { it.writtenOff = chk.checked; await saveVault(); renderFirm(); }
+  });
+  document.querySelectorAll('[data-f-edit]').forEach(b => b.onclick = () => {
+    const it = items.find(x => x.id === b.dataset.fEdit);
+    if (it) openFirmModal(it);
+  });
+  document.querySelectorAll('[data-f-del]').forEach(b => b.onclick = async () => {
+    if (!confirm('Удалить запись?')) return;
+    STATE.db.firmExpenses.items = items.filter(x => x.id !== b.dataset.fDel);
+    await saveVault(); renderFirm();
+  });
+}
+
+function openFirmModal(item) {
+  const defRate = item ? (item.vatRate || 20) : (STATE.db.settings.defaultVatRate || 20);
+  openModal(item ? 'Редактировать покупку через фирму' : 'Новая покупка через фирму', `
+    <div class="frow">
+      <div class="fld"><label>Дата</label><input id="fmDate" type="date" class="inp" value="${esc(item ? item.date : todayIso())}"></div>
+      <div class="fld"><label>Тип оплаты</label>
+        <select id="fmType" class="inp">
+          ${['счёт','топл. Карта','нал Усов','карта фирмы'].map(t => `<option ${item && item.type===t?'selected':''}>${t}</option>`).join('')}
+        </select>
+      </div>
+    </div>
+    <div class="fld"><label>Сумма (поддерживает формулы)</label><input id="fmAmt" class="inp" value="${esc(item ? item.amount : '')}" placeholder="12500"><div id="fmHint" class="chint"></div></div>
+    <div class="fld"><label>Агент / товар</label><input id="fmAgent" class="inp" value="${esc(item ? item.agent : '')}" placeholder="топливо, аренда подвала, телефон..."></div>
+    <div class="frow">
+      <label class="chk"><input type="checkbox" id="fmVat" ${(!item || item.hasVat)?'checked':''}> С НДС</label>
+      <div class="fld"><label>Ставка НДС, %</label><input id="fmRate" type="number" step="1" class="inp" value="${defRate}"></div>
+    </div>
+    <label class="chk"><input type="checkbox" id="fmOff" ${item && item.writtenOff?'checked':''}> Уже списан (компенсация получена)</label>
+    ${!item ? `
+      <div style="margin-top:8px">
+        <label class="chk"><input type="checkbox" id="fmToInc" checked> Добавить в «Доходы» → Покупки Стройрек</label>
+        <label class="chk"><input type="checkbox" id="fmToCar"> Также добавить в «Авто (KIA Sorento)»</label>
+      </div>
+    ` : ''}
+    <div class="mfoot"><button id="fmSave" class="btn btn-pri">Сохранить</button></div>
+  `, (close) => {
+    bindCalcPreview($('fmAmt'), $('fmHint'));
+    $('fmSave').onclick = async () => {
+      const r = safeEvalMath($('fmAmt').value);
+      if (!r.ok || r.value < 0) { toast('Укажите корректную сумму', 'err'); return; }
+      const dt = $('fmDate').value || todayIso();
+      const agent = $('fmAgent').value.trim();
+      const obj = {
+        id: item ? item.id : genId('frm'),
+        date: dt,
+        amount: r.value,
+        agent,
+        hasVat: $('fmVat').checked,
+        vatRate: Number($('fmRate').value) || 20,
+        type: $('fmType').value,
+        writtenOff: $('fmOff').checked
+      };
+      if (item) Object.assign(item, obj);
+      else {
+        STATE.db.firmExpenses.items.unshift(obj);
+        if ($('fmToInc').checked) addToIncomeCell(dt, 'firm_buy', r.value);
+        if ($('fmToCar').checked) {
+          STATE.db.carExpenses.unshift({
+            id: genId('car'), date: dt, amount: r.value, purpose: agent || 'топливо',
+            volume: null, note: 'Через фирму', mileage: null, formula: ''
+          });
+        }
+      }
+      await saveVault(); close(); renderFirm(); toast('Сохранено');
+    };
+  });
+}
+
+/* ==================== TAB 5: CAR (KIA SORENTO) ==================== */
+function classifyCar(purpose) {
+  const p = (purpose || '').toLowerCase();
+  if (p.includes('топлив')) return 'Топливо';
+  if (p.includes('плат') || p.includes('парков') || p.includes('штраф')) return 'Дороги / штрафы';
+  if (p.includes('шин') || p.includes('резин') || p.includes('колёс')) return 'Шины';
+  if (p.includes('мойк') || p.includes('омыв') || p.includes('щётк') || p.includes('щетк') || p.includes('дворник')) return 'Мойка и уход';
+  if (p.includes('осаго') || p.includes('налог') || p.includes('регистр') || p.includes('доверен')) return 'Страховка и налог';
+  return 'ТО и ремонт';
+}
+
+function renderCar() {
+  const carCfg = STATE.db.settings.car || { name: 'KIA Sorento XM FL', startDate: '2022-11-01', startMileage: 65000 };
+  const items = STATE.db.carExpenses || [];
+  const total = round2(items.reduce((a, x) => a + (Number(x.amount) || 0), 0));
+  const maxKm = items.reduce((mx, x) => (x.mileage && x.mileage > mx ? x.mileage : mx), carCfg.startMileage || 65000);
+  const dist = Math.max(1, maxKm - (carCfg.startMileage || 65000));
+  const grossPerKm = total / dist;
+  const kubComp = getTotalKubAutoComp();
+  const netTotal = round2(total - kubComp);
+  const netPerKm = netTotal / dist;
+
+  const byCat = {};
+  for (const x of items) {
+    const c = classifyCar(x.purpose);
+    byCat[c] = round2((byCat[c] || 0) + (Number(x.amount) || 0));
+  }
+
+  const q = STATE.carSearch.trim().toLowerCase();
+  const filtered = items.filter(x => {
+    const c = classifyCar(x.purpose);
+    if (STATE.carFilter !== 'all' && c !== STATE.carFilter) return false;
+    if (q && !`${x.date} ${x.purpose} ${x.note} ${x.mileage||''}`.toLowerCase().includes(q)) return false;
+    return true;
+  }).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+
+  $('mainView').innerHTML = `
+    <div class="phead">
+      <div>
+        <div class="ptitle">🚗 ${esc(carCfg.name)}</div>
+        <div class="mut" style="font-size:12px">Владение с ${esc(carCfg.startDate)} • Начальный пробег: ${fmtInt(carCfg.startMileage)} км</div>
+      </div>
+      <div class="tbar">
+        <button id="cAdd" class="btn btn-pri btn-sm">+ Расход на авто</button>
+      </div>
+    </div>
+
+    <div class="kpis">
+      <div class="kpi">
+        <div class="klbl">Всего потрачено</div>
+        <div class="kval money">${fmtRub(total)}</div>
+        <div class="ksub">${items.length} записей</div>
+      </div>
+      <div class="kpi">
+        <div class="klbl">Пробег за владение</div>
+        <div class="kval money">${fmtInt(dist)} км</div>
+        <div class="ksub">Текущий одометр: ${fmtInt(maxKm)} км</div>
+      </div>
+      <div class="kpi">
+        <div class="klbl">Полная стоимость 1 км</div>
+        <div class="kval money">${fmtNum(grossPerKm)} ₽/км</div>
+        <div class="ksub">Без вычета компенсаций</div>
+      </div>
+      <div class="kpi hi">
+        <div class="klbl">Чистая стоимость 1 км</div>
+        <div class="kval money pos">${fmtNum(netPerKm)} ₽/км</div>
+        <div class="ksub">Компенс. КУБ: −${fmtRub(kubComp)}</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="chead"><div class="ctitle">Структура расходов по категориям</div></div>
+      <div class="pgrid">
+        ${Object.entries(byCat).sort((a,b)=>b[1]-a[1]).map(([cat, sum]) => `
+          <button class="pbtn ${STATE.carFilter===cat?'active':''}" data-cf="${esc(cat)}">
+            ${esc(cat)}: <b class="money">${fmtRub(sum)}</b> (${(sum/Math.max(1,total)*100).toFixed(1)}%)
+          </button>`).join('')}
+        ${STATE.carFilter!=='all'?'<button class="pbtn" data-cf="all">Показать все</button>':''}
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="tbar" style="margin-bottom:10px">
+        <input id="cSearch" class="inp" style="flex:1;min-width:180px" placeholder="Поиск по назначению, ТО, примечанию..." value="${esc(STATE.carSearch)}">
+      </div>
+      <div class="twrap">
+        <table>
+          <thead><tr><th>Дата</th><th>Назначение</th><th class="tr">Объём, л</th><th class="tr">Пробег, км</th><th class="tr">Сумма</th><th style="width:70px"></th></tr></thead>
+          <tbody>
+            ${filtered.map(x => `
+              <tr>
+                <td style="white-space:nowrap">${esc(x.date)}</td>
+                <td>
+                  <div class="b">${esc(x.purpose)}</div>
+                  <div style="font-size:11.5px" class="mut">
+                    <span class="bdg">${esc(classifyCar(x.purpose))}</span>
+                    ${x.note ? `<span style="margin-left:5px">${esc(x.note)}</span>` : ''}
+                    ${x.formula ? `<span style="margin-left:5px">=${esc(x.formula)}</span>` : ''}
+                  </div>
+                </td>
+                <td class="tr money">${x.volume != null ? fmtNum(x.volume) : '—'}</td>
+                <td class="tr money">${x.mileage != null ? fmtInt(x.mileage) : '—'}</td>
+                <td class="tr b money">${fmtNum(x.amount)}</td>
+                <td class="tr">
+                  <button class="btn btn-xs btn-out" data-c-edit="${esc(x.id)}">✏️</button>
+                  <button class="btn btn-xs btn-out" data-c-del="${esc(x.id)}">🗑</button>
+                </td>
+              </tr>`).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+
+  $('cAdd').onclick = () => openCarModal(null);
+  $('cSearch').oninput = (e) => { STATE.carSearch = e.target.value; renderCar(); };
+  document.querySelectorAll('[data-cf]').forEach(b => b.onclick = () => {
+    STATE.carFilter = (STATE.carFilter === b.dataset.cf) ? 'all' : b.dataset.cf; renderCar();
+  });
+  document.querySelectorAll('[data-c-edit]').forEach(b => b.onclick = () => {
+    const it = items.find(x => x.id === b.dataset.cEdit);
+    if (it) openCarModal(it);
+  });
+  document.querySelectorAll('[data-c-del]').forEach(b => b.onclick = async () => {
+    if (!confirm('Удалить запись по авто?')) return;
+    STATE.db.carExpenses = items.filter(x => x.id !== b.dataset.cDel);
+    await saveVault(); renderCar();
+  });
+}
+
+function openCarModal(item) {
+  const presets = ['топливо','ТО','масло','мойка','плат дор','шиномонтаж','омывайка','ОСАГО','налог'];
+  openModal(item ? 'Редактировать расход на авто' : 'Новый расход на авто', `
+    ${!item ? `<div class="pgrid">${presets.map(p => `<button type="button" class="pbtn" data-cp="${p}">${p}</button>`).join('')}</div>` : ''}
+    <div class="frow">
+      <div class="fld"><label>Дата</label><input id="cmDate" type="date" class="inp" value="${esc(item ? item.date : todayIso())}"></div>
+      <div class="fld"><label>Пробег, км</label><input id="cmKm" type="number" class="inp" value="${item && item.mileage ? item.mileage : ''}" placeholder="150000"></div>
+    </div>
+    <div class="fld"><label>Назначение</label><input id="cmPurp" class="inp" value="${esc(item ? item.purpose : '')}" placeholder="топливо, ТО, шиномонтаж..."></div>
+    <div class="frow">
+      <div class="fld"><label>Сумма (можно формулой)</label><input id="cmAmt" class="inp" value="${esc(item ? (item.formula || item.amount) : '')}" placeholder="5000"><div id="cmHint" class="chint"></div></div>
+      <div class="fld"><label>Объём топлива, л</label><input id="cmVol" type="number" step="0.01" class="inp" value="${item && item.volume != null ? item.volume : ''}" placeholder="50"></div>
+    </div>
+    <div class="fld"><label>Примечание</label><input id="cmNote" class="inp" value="${esc(item ? item.note : '')}"></div>
+    ${!item ? `<label class="chk"><input type="checkbox" id="cmToFirm"> Также провести в «Через фирму» (с НДС)</label>` : ''}
+    <div class="mfoot"><button id="cmSave" class="btn btn-pri">Сохранить</button></div>
+  `, (close) => {
+    bindCalcPreview($('cmAmt'), $('cmHint'));
+    document.querySelectorAll('[data-cp]').forEach(b => b.onclick = () => { $('cmPurp').value = b.dataset.cp; $('cmAmt').focus(); });
+    $('cmSave').onclick = async () => {
+      const r = safeEvalMath($('cmAmt').value);
+      if (!r.ok || r.value < 0) { toast('Проверьте сумму', 'err'); return; }
+      const dt = $('cmDate').value || todayIso();
+      const raw = $('cmAmt').value.trim().replace(/^=/,'');
+      const formula = /[+\-*/()]/.test(raw) ? raw : '';
+      const kmVal = $('cmKm').value.trim() ? Number($('cmKm').value) : null;
+      const volVal = $('cmVol').value.trim() ? Number($('cmVol').value) : null;
+      const obj = {
+        id: item ? item.id : genId('car'),
+        date: dt, amount: r.value,
+        purpose: $('cmPurp').value.trim() || 'Прочее',
+        volume: Number.isFinite(volVal) ? volVal : null,
+        note: $('cmNote').value.trim(),
+        mileage: Number.isFinite(kmVal) ? kmVal : null,
+        formula
+      };
+      if (item) Object.assign(item, obj);
+      else {
+        STATE.db.carExpenses.unshift(obj);
+        if ($('cmToFirm').checked) {
+          STATE.db.firmExpenses.items.unshift({
+            id: genId('frm'), date: dt, amount: r.value, agent: obj.purpose,
+            hasVat: true, vatRate: STATE.db.settings.defaultVatRate || 20, type: 'счёт', writtenOff: false
+          });
+        }
+      }
+      await saveVault(); close(); renderCar(); toast('Сохранено');
+    };
+  });
+}
+
+/* ==================== TAB 6: SAVINGS (NO CRYPTO TAB) ==================== */
+function calcSnapshotTotals(snap, accounts) {
+  let rub = 0, usd = 0, eur = 0;
+  for (const acc of accounts) {
+    const v = Number((snap.values || {})[acc.id]) || 0;
+    if (acc.currency === 'USD') usd = round2(usd + v);
+    else if (acc.currency === 'EUR') eur = round2(eur + v);
+    else rub = round2(rub + v);
+  }
+  const usdR = Number(snap.usdRate) || 0;
+  const eurR = Number(snap.eurRate) || 0;
+  const fxRub = (usdR && eurR) ? round2(usd * usdR + eur * eurR) : null;
+  const totalNet = fxRub !== null ? round2(rub + fxRub) : rub;
+  return { rub, usd, eur, fxRub, totalNet };
+}
+
+function renderSavings() {
+  const sav = STATE.db.savings || { accounts: [], snapshots: [] };
+  const accs = sav.accounts || [];
+  const snaps = sav.snapshots || [];
+  const last = snaps[snaps.length - 1];
+  const prev = snaps.length > 1 ? snaps[snaps.length - 2] : null;
+  const lastT = last ? calcSnapshotTotals(last, accs) : { rub:0, usd:0, eur:0, fxRub:0, totalNet:0 };
+  const prevT = prev ? calcSnapshotTotals(prev, accs) : null;
+  const delta = prevT ? round2(lastT.totalNet - prevT.totalNet) : null;
+
+  // Build SVG line chart of snapshots (rubles & total with fx)
+  const pts = snaps.map(sn => ({ num: sn.num, date: sn.date, ...calcSnapshotTotals(sn, accs) }));
+  const chartSnaps = pts.slice(-18);
+  const valsForScale = chartSnaps.flatMap(p => [p.rub, p.fxRub !== null ? p.totalNet : p.rub]);
+  const minV = Math.min(...valsForScale, 0);
+  const maxV = Math.max(...valsForScale, 100000);
+  const svgW = 680, svgH = 165, padL = 16, padR = 16, padT = 22, padB = 26;
+  const xAt = (i) => padL + (chartSnaps.length > 1 ? i * (svgW - padL - padR) / (chartSnaps.length - 1) : 0);
+  const yAt = (v) => svgH - padB - ((v - minV) / Math.max(1, maxV - minV)) * (svgH - padT - padB);
+  const rubLine = chartSnaps.map((p, i) => `${i===0?'M':'L'}${xAt(i).toFixed(1)},${yAt(p.rub).toFixed(1)}`).join(' ');
+  const totPts = chartSnaps.map((p, i) => ({ x: xAt(i), y: yAt(p.totalNet), p })).filter(o => o.p.fxRub !== null);
+  const totLine = totPts.map((o, i) => `${i===0?'M':'L'}${o.x.toFixed(1)},${o.y.toFixed(1)}`).join(' ');
+
+  $('mainView').innerHTML = `
+    <div class="phead">
+      <div>
+        <div class="ptitle">🏦 Накопления и чистый капитал</div>
+        <div class="mut" style="font-size:12px">Снимки остатков по счетам, картам, наличным и валюте (${snaps.length} снимков)</div>
+      </div>
+      <div class="tbar">
+        <button id="sAccsBtn" class="btn btn-out btn-sm">📋 Счета (${accs.length})</button>
+        <button id="sNewSnap" class="btn btn-pri btn-sm">+ Новый снимок</button>
+      </div>
+    </div>
+
+    <div class="kpis">
+      <div class="kpi hi">
+        <div class="klbl">Общий капитал (посл. снимок)</div>
+        <div class="kval money pos">${fmtRub(lastT.totalNet)}</div>
+        <div class="ksub">${delta !== null ? `Дельта: ${delta>=0?'+':''}${fmtRub(delta)}` : (last ? 'Снимок №'+last.num : 'Нет снимков')}</div>
+      </div>
+      <div class="kpi">
+        <div class="klbl">Рублёвые счета (за выч. долга)</div>
+        <div class="kval money ${lastT.rub>=0?'pos':'neg'}">${fmtRub(lastT.rub)}</div>
+        <div class="ksub">Снимок от ${last ? esc(last.date) : '—'}</div>
+      </div>
+      <div class="kpi">
+        <div class="klbl">Валютная часть по курсу</div>
+        <div class="kval money">${lastT.fxRub !== null ? fmtRub(lastT.fxRub) : 'Нет курса'}</div>
+        <div class="ksub">${last && last.usdRate ? `USD ${last.usdRate} / EUR ${last.eurRate}` : 'Укажите курсы в снимке'}</div>
+      </div>
+      <div class="kpi">
+        <div class="klbl">Валюта в наличии</div>
+        <div class="kval money" style="font-size:16px">$${fmtNum(lastT.usd)} • €${fmtNum(lastT.eur)}</div>
+        <div class="ksub">С учётом всех валютных счетов</div>
+      </div>
+    </div>
+
+    ${chartSnaps.length > 1 ? `
+      <div class="card">
+        <div class="chead">
+          <div class="ctitle">Динамика капитала (последние ${chartSnaps.length} снимков)</div>
+          <div style="font-size:12px"><span style="color:#2563eb;font-weight:700">● Общий (с валютой)</span> &nbsp; <span style="color:#10b981;font-weight:700">● Рубли на руках</span></div>
+        </div>
+        <svg viewBox="0 0 ${svgW} ${svgH}" style="width:100%;max-width:760px;height:auto;display:block">
+          <path d="${rubLine}" fill="none" stroke="#10b981" stroke-width="2.5"/>
+          ${totLine ? `<path d="${totLine}" fill="none" stroke="#2563eb" stroke-width="2.5"/>` : ''}
+          ${chartSnaps.map((p, i) => `
+            <circle cx="${xAt(i).toFixed(1)}" cy="${yAt(p.rub).toFixed(1)}" r="3.2" fill="#10b981"/>
+            ${p.fxRub !== null ? `<circle cx="${xAt(i).toFixed(1)}" cy="${yAt(p.totalNet).toFixed(1)}" r="3.5" fill="#2563eb"/>` : ''}
+            ${(i % 2 === 0 || i === chartSnaps.length - 1) ? `<text x="${xAt(i).toFixed(1)}" y="${svgH-6}" text-anchor="middle" font-size="9.5" fill="currentColor">#${p.num}</text>` : ''}
+          `).join('')}
+        </svg>
+      </div>` : ''}
+
+    ${last ? `
+      <div class="card">
+        <div class="chead">
+          <div class="ctitle">Текущий снимок №${last.num} (${esc(last.date)})</div>
+          <button id="sEditLast" class="btn btn-out btn-xs">✏️ Редактировать</button>
+        </div>
+        <div class="twrap">
+          <table>
+            <thead><tr><th>Счёт / Кошелёк</th><th>Валюта</th><th class="tr">Остаток</th><th class="tr">Изменение к №${prev?prev.num:'—'}</th></tr></thead>
+            <tbody>
+              ${accs.map(a => {
+                const v = Number((last.values || {})[a.id]) || 0;
+                const pv = prev ? (Number((prev.values || {})[a.id]) || 0) : null;
+                const d = pv !== null ? round2(v - pv) : null;
+                return `<tr>
+                  <td class="b">${esc(a.name)}</td>
+                  <td><span class="bdg">${esc(a.currency)}</span></td>
+                  <td class="tr b money ${v<0?'neg':''}">${fmtNum(v)}</td>
+                  <td class="tr money ${d>0?'pos':(d<0?'neg':'mut')}">${d !== null && d !== 0 ? (d>0?'+':'')+fmtNum(d) : '—'}</td>
+                </tr>`;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>` : ''}
+
+    <div class="card">
+      <div class="chead"><div class="ctitle">История снимков</div></div>
+      <div class="twrap">
+        <table>
+          <thead><tr><th>№</th><th>Дата</th><th class="tr">Рубли</th><th class="tr">Валюта (₽)</th><th class="tr">Итого капитал</th><th class="tr">Курсы USD/EUR</th><th style="width:74px"></th></tr></thead>
+          <tbody>
+            ${[...snaps].reverse().map(sn => {
+              const t = calcSnapshotTotals(sn, accs);
+              return `<tr>
+                <td class="b">#${sn.num}</td>
+                <td>${esc(sn.date)}</td>
+                <td class="tr money ${t.rub<0?'neg':''}">${fmtRub(t.rub)}</td>
+                <td class="tr money">${t.fxRub !== null ? fmtRub(t.fxRub) : '—'}</td>
+                <td class="tr b money pos">${fmtRub(t.totalNet)}</td>
+                <td class="tr mut" style="font-size:12px">${sn.usdRate ? `${sn.usdRate} / ${sn.eurRate}` : '—'}</td>
+                <td class="tr">
+                  <button class="btn btn-xs btn-out" data-sn-edit="${esc(sn.id)}">✏️</button>
+                  <button class="btn btn-xs btn-out" data-sn-del="${esc(sn.id)}">🗑</button>
+                </td>
+              </tr>`;
+            }).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+
+  $('sNewSnap').onclick = () => openSnapshotModal(null);
+  $('sAccsBtn').onclick = () => openAccountsModal();
+  if ($('sEditLast')) $('sEditLast').onclick = () => openSnapshotModal(last);
+  document.querySelectorAll('[data-sn-edit]').forEach(b => b.onclick = () => {
+    const sn = snaps.find(x => x.id === b.dataset.snEdit);
+    if (sn) openSnapshotModal(sn);
+  });
+  document.querySelectorAll('[data-sn-del]').forEach(b => b.onclick = async () => {
+    if (!confirm('Удалить этот снимок накоплений?')) return;
+    STATE.db.savings.snapshots = snaps.filter(x => x.id !== b.dataset.snDel);
+    await saveVault(); renderSavings();
+  });
+}
+
+function openSnapshotModal(snap) {
+  const accs = STATE.db.savings.accounts || [];
+  const snaps = STATE.db.savings.snapshots || [];
+  const base = snap || snaps[snaps.length - 1] || { values: {}, usdRate: 83, eurRate: 93 };
+  const nextNum = snap ? snap.num : (snaps.reduce((m, x) => Math.max(m, x.num || 0), 0) + 1);
+
+  openModal(snap ? `Редактировать снимок №${snap.num}` : `Новый снимок №${nextNum}`, `
+    <div class="frow">
+      <div class="fld"><label>Дата снимка</label><input id="snDate" type="date" class="inp" value="${esc(snap ? snap.date : todayIso())}"></div>
+      <div class="fld"><label>Курсы валют (опц.)</label><button id="snFetchCbr" type="button" class="btn btn-out btn-bl">🌐 Подгрузить ЦБ РФ</button></div>
+    </div>
+    <div class="frow">
+      <div class="fld"><label>Курс USD (₽)</label><input id="snUsd" type="number" step="0.01" class="inp" value="${base.usdRate || ''}"></div>
+      <div class="fld"><label>Курс EUR (₽)</label><input id="snEur" type="number" step="0.01" class="inp" value="${base.eurRate || ''}"></div>
+    </div>
+    <div style="font-size:12px;color:var(--mut);margin:6px 0 8px">Поддерживаются формулы сложения в любом счёте (напр. <code>20000+150000</code>, долг со знаком <code>-</code>):</div>
+    ${accs.map(a => `
+      <div class="fld">
+        <label>${esc(a.name)} (${esc(a.currency)})</label>
+        <input class="inp sn-acc-inp" data-aid="${esc(a.id)}" value="${(base.values && base.values[a.id] !== undefined) ? base.values[a.id] : ''}" placeholder="0">
+      </div>`).join('')}
+    <div class="mfoot"><button id="snSave" class="btn btn-pri">Сохранить снимок</button></div>
+  `, (close) => {
+    $('snFetchCbr').onclick = async () => {
+      if (navigator.onLine === false) { toast('Вы в автономном режиме — введите курсы вручную', 'warn'); return; }
+      try {
+        const r = await fetch('https://www.cbr-xml-daily.ru/daily_json.js');
+        const data = await r.json();
+        $('snUsd').value = Number(data.Valute.USD.Value).toFixed(2);
+        $('snEur').value = Number(data.Valute.EUR.Value).toFixed(2);
+        toast('Курсы ЦБ РФ загружены');
+      } catch {
+        toast('Не удалось загрузить ЦБ РФ (введите курсы вручную)', 'warn');
+      }
+    };
+    $('snSave').onclick = async () => {
+      const vals = {};
+      for (const inp of document.querySelectorAll('.sn-acc-inp')) {
+        const raw = inp.value.trim();
+        if (!raw) continue;
+        const r = safeEvalMath(raw);
+        if (!r.ok) { toast('Ошибка формулы в счёте', 'err'); return; }
+        vals[inp.dataset.aid] = r.value;
+      }
+      const obj = {
+        id: snap ? snap.id : genId('snp'),
+        num: nextNum,
+        date: $('snDate').value || todayIso(),
+        usdRate: $('snUsd').value ? Number($('snUsd').value) : null,
+        eurRate: $('snEur').value ? Number($('snEur').value) : null,
+        values: vals
+      };
+      if (snap) Object.assign(snap, obj);
+      else STATE.db.savings.snapshots.push(obj);
+      await saveVault(); close(); renderSavings(); toast('Снимок сохранён');
+    };
+  });
+}
+
+function openAccountsModal() {
+  const accs = STATE.db.savings.accounts || [];
+  openModal('Управление счетами накоплений', `
+    <div class="twrap" style="margin-bottom:12px">
+      <table>
+        <thead><tr><th>Название</th><th>Валюта</th><th></th></tr></thead>
+        <tbody>
+          ${accs.map(a => `<tr><td>${esc(a.name)}</td><td>${esc(a.currency)}</td><td class="tr"><button class="btn btn-xs btn-out" data-adel="${esc(a.id)}">🗑</button></td></tr>`).join('')}
+        </tbody>
+      </table>
+    </div>
+    <div class="frow">
+      <div class="fld"><label>Новый счёт</label><input id="naName" class="inp" placeholder="Вклад Сбер, Нал..."></div>
+      <div class="fld"><label>Валюта</label><select id="naCur" class="inp"><option>RUB</option><option>USD</option><option>EUR</option></select></div>
+    </div>
+    <button id="naAdd" class="btn btn-pri btn-sm">+ Добавить счёт</button>
+  `, (close) => {
+    $('naAdd').onclick = async () => {
+      const nm = $('naName').value.trim();
+      if (!nm) return;
+      STATE.db.savings.accounts.push({ id: genId('acc'), name: nm, currency: $('naCur').value, isDebt: nm.toLowerCase().includes('долг') });
+      await saveVault(); close(); openAccountsModal(); renderSavings();
+    };
+    document.querySelectorAll('[data-adel]').forEach(b => b.onclick = async () => {
+      if (!confirm('Удалить счёт из списка?')) return;
+      STATE.db.savings.accounts = accs.filter(x => x.id !== b.dataset.adel);
+      await saveVault(); close(); openAccountsModal(); renderSavings();
+    });
+  });
+}
+
+
+/* ==================== TAB 7: SETTINGS, AUTONOMOUS MODE, DROPBOX & SECURITY ==================== */
+function renderSettings() {
+  const s = STATE.db.settings || {};
+  const car = s.car || { name: 'KIA Sorento XM FL', startDate: '2022-11-01', startMileage: 65000 };
+  const isFileProto = window.location.protocol === 'file:';
+  const dboxConnected = !!STATE.dboxRefresh;
+  const envKb = STATE.envelope ? (JSON.stringify(STATE.envelope).length / 1024).toFixed(1) : '0';
+
+  $('mainView').innerHTML = `
+    <div class="phead">
+      <div>
+        <div class="ptitle">⚙️ Настройки, автономность и защита</div>
+        <div class="mut" style="font-size:12px">Локальная работа без интернета, облако Dropbox, экспорт Excel и смена мастер-пароля</div>
+      </div>
+    </div>
+
+    <div class="g2">
+      <!-- Autonomous & Backup -->
+      <div class="card">
+        <div class="chead"><div class="ctitle">📡 Автономная работа и файлы</div><span class="bdg ${navigator.onLine?'bdg-g':'bdg-b'}">${navigator.onLine?'Онлайн':'Автономно (офлайн)'}</span></div>
+        <p class="mut" style="font-size:12.5px;margin-bottom:11px">
+          Приложение полностью автономно: код не зависит от интернета, а зашифрованная база (<b>${envKb} КБ</b>) хранится в защищённом локальном хранилище браузера.
+        </p>
+        <div style="display:flex;flex-direction:column;gap:8px">
+          ${LocalFileSync.supported() ? `
+            <button id="stBindFile" class="btn btn-pri btn-bl">
+              💾 ${STATE.localFileHandle ? 'Файл привязан: ' + esc(STATE.localFileHandle.name) + ' (сменить)' : 'Привязать локальный файл на ПК (автосохранение в папку Dropbox/диск)'}
+            </button>` : ''}
+          <button id="stDlEnc" class="btn btn-out btn-bl">🔐 Скачать зашифрованную базу (.enc.json)</button>
+          <button id="stExportXls" class="btn btn-ok btn-bl">📊 Экспорт всех 6 разделов в Excel (.xls)</button>
+          <button id="stImportFile" class="btn btn-out btn-bl">📂 Импортировать / заменить базу из файла (.json)</button>
+        </div>
+      </div>
+
+      <!-- Dropbox Sync -->
+      <div class="card">
+        <div class="chead">
+          <div class="ctitle">☁️ Облако Dropbox (опционально)</div>
+          <span class="bdg ${dboxConnected?'bdg-g':''}">${dboxConnected?'Подключён':'Отключён'}</span>
+        </div>
+        ${isFileProto ? `
+          <div class="lstat" style="background:var(--ambs);color:var(--txt);border-color:var(--amb);margin-top:0;margin-bottom:10px">
+            Вы открыли файл локально (<code>file://</code>). Для синхронизации на ПК используйте кнопку <b>«Привязать локальный файл»</b> в вашей папке Dropbox, либо откройте приложение по HTTPS (GitHub Pages / Cloudflare Pages) для OAuth-синхронизации с телефоном.
+          </div>` : ''}
+        <div class="fld">
+          <label>Dropbox App Key (права App Folder)</label>
+          <input id="stAppKey" class="inp" value="${esc(STATE.dboxAppKey)}" placeholder="Вставьте App Key из Dropbox App Console">
+        </div>
+        <div class="fld">
+          <label>Redirect URI (добавьте эту строку в настройках Dropbox App)</label>
+          <div style="display:flex;gap:6px">
+            <input id="stRedir" class="inp" readonly value="${esc(DropboxSync.redirectUri())}" style="flex:1;font-size:12px">
+            <button id="stCopyRedir" class="btn btn-out btn-sm">📋</button>
+          </div>
+        </div>
+        <label class="chk"><input type="checkbox" id="stAutoSync" ${STATE.autoSync?'checked':''}> Автоматически отправлять изменения в Dropbox при появлении сети</label>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+          <button id="stDboxAuth" class="btn btn-pri btn-sm">${dboxConnected?'🔄 Переподключить':'☁️ Подключить Dropbox'}</button>
+          ${dboxConnected ? `
+            <button id="stDboxPush" class="btn btn-out btn-sm">⬆️ Отправить</button>
+            <button id="stDboxPull" class="btn btn-out btn-sm">⬇️ Загрузить</button>
+            <button id="stDboxDisc" class="btn btn-out btn-sm" style="color:var(--red)">Отключить</button>
+          ` : ''}
+        </div>
+      </div>
+    </div>
+
+    <div class="g2">
+      <!-- Security -->
+      <div class="card">
+        <div class="chead"><div class="ctitle">🛡 Безопасность и пароль</div></div>
+        <div class="fld">
+          <label>Автоблокировка при простое</label>
+          <select id="stLockMins" class="inp">
+            <option value="3" ${STATE.lockMins===3?'selected':''}>Через 3 минуты</option>
+            <option value="5" ${STATE.lockMins===5?'selected':''}>Через 5 минут</option>
+            <option value="10" ${STATE.lockMins===10?'selected':''}>Через 10 минут</option>
+            <option value="30" ${STATE.lockMins===30?'selected':''}>Через 30 минут</option>
+            <option value="0" ${STATE.lockMins===0?'selected':''}>Отключена</option>
+          </select>
+        </div>
+        <label class="chk"><input type="checkbox" id="stLockHide" ${STATE.lockOnHide?'checked':''}> Автоблокировка через 60 сек после сворачивания вкладки/приложения</label>
+        <hr style="border:none;border-top:1px solid var(--brd);margin:12px 0">
+        <div class="fld"><label>Новый мастер-пароль (мин. 8 символов)</label><input id="stNewP1" type="password" class="inp" autocomplete="new-password" placeholder="Введите новый пароль"></div>
+        <div class="fld"><label>Повторите новый пароль</label><input id="stNewP2" type="password" class="inp" autocomplete="new-password" placeholder="Повторите пароль"></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button id="stChPass" class="btn btn-pri btn-sm">🔑 Сменить мастер-пароль</button>
+          <button id="stWipe" class="btn btn-err btn-sm">🧹 Стереть кэш с устройства</button>
+        </div>
+      </div>
+
+      <!-- Calculation settings -->
+      <div class="card">
+        <div class="chead"><div class="ctitle">📐 Параметры расчётов и маршруты Авто</div></div>
+        <div class="frow">
+          <div class="fld"><label>Тариф Авто, ₽/км</label><input id="stAutoRate" type="number" class="inp" value="${s.autoRatePerKm || 30}"></div>
+          <div class="fld"><label>НДС по умолчанию, %</label><input id="stVatRate" type="number" class="inp" value="${s.defaultVatRate || 20}"></div>
+        </div>
+        <div class="fld"><label>Название автомобиля</label><input id="stCarName" class="inp" value="${esc(car.name)}"></div>
+        <div class="frow">
+          <div class="fld"><label>Дата начала владения</label><input id="stCarDate" type="date" class="inp" value="${esc(car.startDate)}"></div>
+          <div class="fld"><label>Начальный пробег, км</label><input id="stCarKm" type="number" class="inp" value="${car.startMileage || 65000}"></div>
+        </div>
+        <button id="stSaveCalc" class="btn btn-pri btn-sm">💾 Сохранить параметры</button>
+      </div>
+    </div>
+  `;
+
+  if ($('stBindFile')) $('stBindFile').onclick = async () => {
+    const ok = await LocalFileSync.bindSaveFile();
+    if (ok) { updateSyncBadge('synced', 'Файл ПК OK'); renderSettings(); }
+  };
+  $('stDlEnc').onclick = () => {
+    if (!STATE.envelope) return;
+    downloadBlob(new Blob([JSON.stringify(STATE.envelope, null, 2)], { type: 'application/json' }), `finance_vault_${todayIso()}.enc.json`);
+    toast('Зашифрованная база скачана');
+  };
+  $('stExportXls').onclick = () => exportExcelWorkbook();
+  $('stImportFile').onclick = () => triggerFileImport('replace');
+
+  $('stCopyRedir').onclick = async () => {
+    try { await navigator.clipboard.writeText(DropboxSync.redirectUri()); toast('Redirect URI скопирован'); }
+    catch { $('stRedir').select(); document.execCommand('copy'); toast('Скопировано'); }
+  };
+  $('stAutoSync').onchange = (e) => {
+    STATE.autoSync = e.target.checked;
+    localStorage.setItem('fv_autosync', STATE.autoSync ? '1' : '0');
+  };
+  $('stDboxAuth').onclick = () => DropboxSync.startAuth($('stAppKey').value);
+  if ($('stDboxPush')) $('stDboxPush').onclick = () => pushToDropbox(false);
+  if ($('stDboxPull')) $('stDboxPull').onclick = () => pullFromDropbox(false);
+  if ($('stDboxDisc')) $('stDboxDisc').onclick = async () => {
+    if (!confirm('Отключить синхронизацию Dropbox на этом устройстве? Локальная база сохранится.')) return;
+    STATE.dboxToken = null; STATE.dboxRefresh = null; STATE.rev = null;
+    await IDBStore.set('dbox_refresh_enc', null);
+    await IDBStore.set('dbox_rev', null);
+    updateSyncBadge('synced', 'Автономно (шифр.)');
+    renderSettings(); toast('Dropbox отключён');
+  };
+
+  $('stLockMins').onchange = (e) => {
+    STATE.lockMins = Number(e.target.value);
+    localStorage.setItem('fv_lock_mins', String(STATE.lockMins));
+    toast('Таймер автоблокировки обновлён');
+  };
+  $('stLockHide').onchange = (e) => {
+    STATE.lockOnHide = e.target.checked;
+    localStorage.setItem('fv_lock_hide', STATE.lockOnHide ? '1' : '0');
+  };
+  $('stChPass').onclick = async () => {
+    const p1 = $('stNewP1').value, p2 = $('stNewP2').value;
+    if (p1.length < 8) { toast('Пароль должен быть не короче 8 символов', 'err'); return; }
+    if (p1 !== p2) { toast('Пароли не совпадают', 'err'); return; }
+    toast('Перешифровка базы (PBKDF2 600k)...', 'warn');
+    const newSalt = crypto.getRandomValues(new Uint8Array(16));
+    const newKey = await CryptoVault.deriveKey(p1, newSalt, KDF_ITERS);
+    STATE.cryptoKey = newKey;
+    STATE.saltB64 = b64Enc(newSalt);
+    await DropboxSync.persistRefreshEncrypted();
+    await saveVault(true);
+    $('stNewP1').value = ''; $('stNewP2').value = '';
+    toast('Мастер-пароль успешно изменён!');
+  };
+  $('stWipe').onclick = () => panicWipeDevice();
+
+  $('stSaveCalc').onclick = async () => {
+    STATE.db.settings.autoRatePerKm = Number($('stAutoRate').value) || 30;
+    STATE.db.settings.defaultVatRate = Number($('stVatRate').value) || 20;
+    STATE.db.settings.car = {
+      name: $('stCarName').value.trim() || 'KIA Sorento XM FL',
+      startDate: $('stCarDate').value || '2022-11-01',
+      startMileage: Number($('stCarKm').value) || 65000
+    };
+    await saveVault(); toast('Параметры расчётов сохранены');
+  };
+}
+
+/* ==================== NAVIGATION ==================== */
+function switchTab(tab) {
+  STATE.tab = tab;
+  document.querySelectorAll('[data-tab]').forEach(el => {
+    el.classList.toggle('active', el.dataset.tab === tab);
+  });
+  renderActiveTab();
+  window.scrollTo({ top: 0 });
+}
+
+function renderActiveTab() {
+  if (!STATE.db) return;
+  if (STATE.tab === 'budget') renderBudget();
+  else if (STATE.tab === 'incomes') renderIncomes();
+  else if (STATE.tab === 'kub') renderKub();
+  else if (STATE.tab === 'firm') renderFirm();
+  else if (STATE.tab === 'car') renderCar();
+  else if (STATE.tab === 'savings') renderSavings();
+  else if (STATE.tab === 'settings') renderSettings();
+}
+
+/* ==================== LOCK, UNLOCK & ONBOARDING ==================== */
+let lockoutTimer = null;
+
+function updateLockoutUi() {
+  const rem = BruteGuard.remainingSec();
+  const stEl = $('unlockStatus');
+  const btn = $('btnUnlock');
+  if (rem > 0) {
+    btn.disabled = true;
+    stEl.className = 'lstat err';
+    stEl.classList.remove('hidden');
+    stEl.textContent = `🛡 Защита от подбора: повторите попытку через ${rem} сек.`;
+    if (!lockoutTimer) {
+      lockoutTimer = setInterval(() => {
+        if (BruteGuard.remainingSec() <= 0) {
+          clearInterval(lockoutTimer); lockoutTimer = null;
+          btn.disabled = false;
+          stEl.classList.add('hidden');
+        } else {
+          updateLockoutUi();
+        }
+      }, 1000);
+    }
+  } else {
+    btn.disabled = false;
+  }
+}
+
+function showLockScreen(mode) {
+  $('appShell').classList.add('hidden');
+  $('lockScreen').classList.remove('hidden');
+  $('unlockView').classList.toggle('hidden', mode !== 'unlock');
+  $('setupView').classList.toggle('hidden', mode !== 'setup');
+  $('modalHost').innerHTML = '';
+  if (mode === 'unlock') {
+    $('unlockPass').value = '';
+    setTimeout(() => $('unlockPass').focus(), 60);
+    updateLockoutUi();
+  }
+}
+
+function lockApp() {
+  STATE.db = null;
+  STATE.cryptoKey = null;
+  STATE.dboxToken = null;
+  STATE.dboxRefresh = null;
+  $('mainView').innerHTML = '';
+  showLockScreen(STATE.envelope ? 'unlock' : 'setup');
+}
+
+async function enterApp() {
+  $('lockScreen').classList.add('hidden');
+  $('appShell').classList.remove('hidden');
+  STATE.lastActivity = Date.now();
+  await DropboxSync.loadRefreshEncrypted();
+  STATE.rev = (await IDBStore.get('dbox_rev')) || null;
+  STATE.dirty = !!(await IDBStore.get('vault_dirty'));
+  if (STATE.dboxRefresh) {
+    if (navigator.onLine === false) updateSyncBadge('dirty', 'Офлайн (автономно)');
+    else if (STATE.dirty) { updateSyncBadge('dirty', 'Синхронизация...'); pushToDropbox(false); }
+    else { updateSyncBadge('synced', 'Dropbox OK'); pullFromDropbox(true); }
+  } else if (STATE.localFileHandle) {
+    updateSyncBadge('synced', 'Файл ПК OK');
+  } else {
+    updateSyncBadge('synced', 'Автономно (шифр.)');
+  }
+  switchTab(STATE.tab || 'budget');
+}
+
+async function handleUnlock() {
+  const rem = BruteGuard.remainingSec();
+  if (rem > 0) { updateLockoutUi(); return; }
+  const pass = $('unlockPass').value;
+  if (!pass) { toast('Введите мастер-пароль', 'warn'); return; }
+  const stEl = $('unlockStatus');
+  const btn = $('btnUnlock');
+  btn.disabled = true;
+  stEl.className = 'lstat';
+  stEl.classList.remove('hidden');
+  stEl.textContent = '⏳ Расшифровка базы (PBKDF2 600 000 итераций)...';
+
+  // Let browser repaint before heavy PBKDF2
+  await new Promise(r => setTimeout(r, 30));
+  try {
+    const { data, key, saltB64 } = await CryptoVault.decryptEnvelope(STATE.envelope, pass);
+    BruteGuard.reset();
+    STATE.db = data;
+    STATE.cryptoKey = key;
+    STATE.saltB64 = saltB64;
+    $('unlockPass').value = '';
+    stEl.classList.add('hidden');
+    await enterApp();
+  } catch (e) {
+    const info = BruteGuard.recordFail();
+    stEl.className = 'lstat err';
+    stEl.textContent = info.wait > 0
+      ? `Неверный пароль (попытка №${info.fails}). Блокировка на ${info.wait} сек.`
+      : `Неверный пароль (осталось ${Math.max(0, 3 - info.fails)} попытки до задержки).`;
+    updateLockoutUi();
+  } finally {
+    if (BruteGuard.remainingSec() <= 0) btn.disabled = false;
+  }
+}
+
+let fileImportMode = 'setup';
+function triggerFileImport(mode) {
+  fileImportMode = mode;
+  const inp = $('hiddenFileInput');
+  inp.value = '';
+  inp.click();
+}
+
+async function handleSelectedFile(file) {
+  if (!file) return;
+  try {
+    const text = await file.text();
+    const parsed = JSON.parse(text);
+    if (parsed && parsed.format === 'FINVAULT_E2EE_V1') {
+      STATE.envelope = parsed;
+      await IDBStore.set('vault_envelope', parsed);
+      toast('Зашифрованный файл загружен — введите пароль');
+      if (STATE.db) lockApp();
+      else showLockScreen('unlock');
+    } else if (parsed && parsed.budget && parsed.incomes && parsed.kubSafe) {
+      if (fileImportMode === 'replace' && STATE.cryptoKey) {
+        if (!confirm('Заменить текущую базу данными из файла ' + file.name + '?')) return;
+        STATE.db = parsed;
+        await saveVault(true);
+        renderActiveTab();
+        toast('База успешно заменена из файла');
+      } else {
+        STATE.pendingImportDb = parsed;
+        $('setupPassBlock').classList.remove('hidden');
+        $('setupFileBadge').textContent = `✅ Загружен файл ${file.name} (${(file.size/1024).toFixed(0)} КБ). Задайте пароль для шифрования.`;
+        $('setupPass1').focus();
+      }
+    } else {
+      toast('Неподдерживаемый формат JSON-файла', 'err');
+    }
+  } catch (e) {
+    toast('Ошибка чтения файла: ' + e.message, 'err');
+  }
+}
+
+async function finishSetup() {
+  const p1 = $('setupPass1').value, p2 = $('setupPass2').value;
+  const errEl = $('setupErr');
+  errEl.classList.add('hidden');
+  if (p1.length < 8) { errEl.textContent = 'Минимум 8 символов для надёжной защиты.'; errEl.classList.remove('hidden'); return; }
+  if (p1 !== p2) { errEl.textContent = 'Пароли не совпадают.'; errEl.classList.remove('hidden'); return; }
+  const btn = $('btnSetupFinish');
+  btn.disabled = true; btn.textContent = '⏳ Шифрование (PBKDF2 600k)...';
+  await new Promise(r => setTimeout(r, 30));
+  try {
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const key = await CryptoVault.deriveKey(p1, salt, KDF_ITERS);
+    STATE.db = STATE.pendingImportDb || createEmptyDb();
+    STATE.pendingImportDb = null;
+    STATE.cryptoKey = key;
+    STATE.saltB64 = b64Enc(salt);
+    await DropboxSync.persistRefreshEncrypted();
+    await saveVault(true);
+    $('setupPass1').value = ''; $('setupPass2').value = '';
+    await enterApp();
+    toast('База зашифрована (AES-256-GCM) и сохранена!');
+  } catch (e) {
+    errEl.textContent = 'Ошибка шифрования: ' + e.message;
+    errEl.classList.remove('hidden');
+  } finally {
+    btn.disabled = false; btn.textContent = '🛡 Зашифровать и открыть';
+  }
+}
+
+async function panicWipeDevice() {
+  if (!confirm('Стереть локальную зашифрованную базу и токены с ЭТОГО устройства?\n\nФайл в Dropbox и скачанные резервные копии останутся нетронутыми.')) return;
+  await IDBStore.clearAll();
+  localStorage.removeItem('fv_last_backup');
+  BruteGuard.reset();
+  STATE.envelope = null;
+  STATE.db = null;
+  STATE.cryptoKey = null;
+  STATE.dboxToken = null;
+  STATE.dboxRefresh = null;
+  STATE.rev = null;
+  showLockScreen('setup');
+  toast('Локальные данные полностью удалены с устройства', 'warn');
+}
+
+function promptDropboxOnLock() {
+  openModal('☁️ Подключить Dropbox и скачать базу', `
+    <p class="mut" style="font-size:12.5px;margin-bottom:10px">Введите App Key вашего приложения Dropbox (с правами App Folder). Redirect URI: <code>${esc(DropboxSync.redirectUri())}</code></p>
+    <div class="fld"><label>Dropbox App Key</label><input id="ldKey" class="inp" value="${esc(STATE.dboxAppKey)}" placeholder="App Key"></div>
+    <div class="mfoot"><button id="ldGo" class="btn btn-pri">Авторизоваться в Dropbox</button></div>
+  `, () => {
+    $('ldGo').onclick = () => DropboxSync.startAuth($('ldKey').value);
+  });
+}
+
+/* ==================== BOOT & GLOBAL EVENTS ==================== */
+async function boot() {
+  // Apply saved theme
+  const savedTheme = localStorage.getItem('fv_theme') || 'light';
+  document.documentElement.setAttribute('data-theme', savedTheme);
+  $('btnTheme').textContent = savedTheme === 'dark' ? '☀️' : '🌙';
+
+  // Register Service Worker only on http/https (for mobile PWA offline caching)
+  if ('serviceWorker' in navigator && (window.location.protocol === 'https:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  }
+
+  // Check Web Crypto availability
+  if (!window.crypto || !window.crypto.subtle) {
+    const warn = document.createElement('div');
+    warn.className = 'lstat err';
+    warn.style.marginBottom = '12px';
+    warn.innerHTML = '⚠️ Web Crypto API недоступен в этом контексте. На ПК запустите <code>start_finvault.bat</code>, а на телефоне откройте по <code>https://</code> (GitHub/Cloudflare Pages) и установите на экран «Домой» для автономной работы.';
+    document.querySelector('.lock-box').prepend(warn);
+  }
+
+  // Handle Dropbox OAuth PKCE redirect callback
+  let justAuthedDropbox = false;
+  try {
+    justAuthedDropbox = await DropboxSync.handleCallbackIfPresent();
+  } catch (e) {
+    toast(e.message, 'err');
+  }
+
+  // Load local encrypted vault from IndexedDB
+  STATE.envelope = (await IDBStore.get('vault_envelope')) || null;
+
+  // If just authorized with Dropbox, try fetching remote encrypted vault right away
+  if (justAuthedDropbox && STATE.dboxToken) {
+    try {
+      const res = await DropboxSync.downloadVault();
+      if (res && res.envelope) {
+        STATE.envelope = res.envelope;
+        STATE.rev = res.rev;
+        await IDBStore.set('vault_envelope', res.envelope);
+        await IDBStore.set('dbox_rev', res.rev);
+        toast('Зашифрованная база загружена из Dropbox! Введите пароль.');
+      } else {
+        toast('Dropbox подключён! Теперь импортируйте или создайте базу.');
+      }
+    } catch (e) {
+      toast('Dropbox подключён, но файл не загружен: ' + e.message, 'warn');
+    }
+  }
+
+  showLockScreen(STATE.envelope ? 'unlock' : 'setup');
+
+  // Lock screen bindings
+  $('btnUnlock').onclick = handleUnlock;
+  $('unlockPass').onkeydown = (e) => { if (e.key === 'Enter') handleUnlock(); };
+  $('btnLockLoadFile').onclick = () => triggerFileImport('unlock');
+  $('btnLockSyncDbox').onclick = promptDropboxOnLock;
+  $('btnPanicWipeLock').onclick = panicWipeDevice;
+
+  $('btnSetupImportJson').onclick = () => triggerFileImport('setup');
+  $('btnSetupImportEnc').onclick = () => triggerFileImport('setup');
+  $('btnSetupDropbox').onclick = promptDropboxOnLock;
+  $('btnSetupEmpty').onclick = () => {
+    STATE.pendingImportDb = createEmptyDb();
+    $('setupPassBlock').classList.remove('hidden');
+    $('setupFileBadge').textContent = '✨ Будет создана новая пустая база. Задайте мастер-пароль.';
+    $('setupPass1').focus();
+  };
+  $('setupPass1').oninput = (e) => {
+    const sc = CryptoVault.passwordStrength(e.target.value);
+    const fill = $('strengthFill');
+    fill.style.width = sc + '%';
+    fill.style.background = sc < 45 ? '#ef4444' : (sc < 75 ? '#f59e0b' : '#10b981');
+    $('strengthText').textContent = sc < 45 ? 'Слабый пароль' : (sc < 75 ? 'Средний пароль' : 'Надёжный пароль');
+  };
+  $('btnSetupFinish').onclick = finishSetup;
+  $('hiddenFileInput').onchange = (e) => handleSelectedFile(e.target.files[0]);
+
+  // App Shell bindings
+  document.querySelectorAll('[data-tab]').forEach(btn => {
+    btn.onclick = () => switchTab(btn.dataset.tab);
+  });
+  $('btnSettingsTop').onclick = () => switchTab('settings');
+  $('btnLockNow').onclick = () => { lockApp(); toast('База заблокирована'); };
+  $('btnPrivacy').onclick = () => {
+    STATE.privacy = !STATE.privacy;
+    document.body.classList.toggle('privacy-blur', STATE.privacy);
+    $('btnPrivacy').classList.toggle('active', STATE.privacy);
+  };
+  $('btnTheme').onclick = () => {
+    const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', next);
+    localStorage.setItem('fv_theme', next);
+    $('btnTheme').textContent = next === 'dark' ? '☀️' : '🌙';
+  };
+  $('btnSyncPill').onclick = async () => {
+    if (!STATE.dboxRefresh) { switchTab('settings'); return; }
+    if (navigator.onLine === false) { toast('Нет интернета — изменения сохранены локально', 'warn'); return; }
+    if (STATE.dirty) await pushToDropbox(false);
+    else await pullFromDropbox(false);
+  };
+
+  // Online / Offline autonomous listeners
+  window.addEventListener('online', () => {
+    STATE.isOnline = true;
+    toast('Сеть восстановлена');
+    if (STATE.db && STATE.dboxRefresh && STATE.dirty && STATE.autoSync) {
+      pushToDropbox(false);
+    }
+  });
+  window.addEventListener('offline', () => {
+    STATE.isOnline = false;
+    if (STATE.db) updateSyncBadge(STATE.dirty ? 'dirty' : 'synced', STATE.dirty ? 'Офлайн (в очереди)' : 'Автономно (офлайн)');
+  });
+
+  // Activity tracking & Auto-lock
+  ['pointerdown','keydown','scroll'].forEach(ev => {
+    window.addEventListener(ev, () => { STATE.lastActivity = Date.now(); }, { passive: true });
+  });
+  setInterval(() => {
+    if (!STATE.db || !STATE.lockMins) return;
+    if (Date.now() - STATE.lastActivity > STATE.lockMins * 60 * 1000) {
+      lockApp();
+      toast('Автоблокировка по бездействию', 'warn');
+    }
+  }, 15000);
+  document.addEventListener('visibilitychange', () => {
+    if (!STATE.db || !STATE.lockOnHide) return;
+    if (document.hidden) {
+      STATE.hiddenAt = Date.now();
+    } else if (STATE.hiddenAt && Date.now() - STATE.hiddenAt > 60000) {
+      STATE.hiddenAt = 0;
+      lockApp();
+      toast('База заблокирована после сворачивания', 'warn');
+    }
+  });
+}
+
+boot();
+})();
+</script>
+</body>
+</html>
