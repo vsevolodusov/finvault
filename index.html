@@ -369,6 +369,20 @@ table.tbl-matrix tr:hover td:first-child{background:var(--alt)}
   .day-sum-grid .day-sum-cell:last-child{grid-column:1 / -1;border-top:1px dashed rgba(37,99,235,.25);padding-top:5px}
   .btn-day-top .dtxt{display:none}
 }
+
+/* === v4.4: BUDGET MISMATCH HIGHLIGHTS & INCOMES SOURCE INDICATORS === */
+tr.row-mismatch td{background:var(--reds)!important}
+tr.row-mismatch td:first-child{box-shadow:inset 3px 0 0 var(--red)}
+tr.row-mismatch-sub td{background:var(--reds)!important;border-bottom:1px solid rgba(220,38,38,.28)}
+tr.row-mismatch-sub td:first-child{box-shadow:inset 3px 0 0 var(--red)}
+.inc-src{display:block;font-size:10px;font-weight:600;margin-top:2px;letter-spacing:0;line-height:1.15}
+.inc-src.auto{color:var(--pri)}
+.inc-src.man{color:var(--mut)}
+.inc-src.calc{color:var(--grn)}
+.col-calc{background:rgba(5,150,105,.06)}
+[data-theme="dark"] .col-calc{background:rgba(16,185,129,.10)}
+.inc-legend{display:flex;flex-wrap:wrap;gap:8px 14px;font-size:11.5px;color:var(--mut);margin-bottom:10px;padding:8px 10px;border-radius:8px;background:var(--alt);border:1px solid var(--brd);align-items:center}
+.inc-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--red);margin-left:5px;vertical-align:middle}
 </style>
 </head>
 <body>
@@ -376,7 +390,7 @@ table.tbl-matrix tr:hover td:first-child{background:var(--alt)}
   <div class="lock-box">
     <div class="lock-top">
       <div class="lock-ico">₽</div>
-      <div><div style="font-size:20px;font-weight:800">FinVault</div><div style="font-size:12px;color:#94a3b8">Единая зашифрованная база • AES-256-GCM • v4.3</div></div>
+      <div><div style="font-size:20px;font-weight:800">FinVault</div><div style="font-size:12px;color:#94a3b8">Единая зашифрованная база • AES-256-GCM • v4.4</div></div>
     </div>
     <div id="unlockView" class="hidden">
       <div id="quickUnlockBox" class="hidden" style="margin-bottom:10px">
@@ -1857,6 +1871,11 @@ function renderBudget() {
   const cur = yearData[STATE.budgetMonth - 1];
   const linkedInc = getIncomeMonthTotal(STATE.budgetYear, STATE.budgetMonth);
   const linkedKubAuto = getKubAutoReturnsForMonth(STATE.budgetYear, STATE.budgetMonth);
+  const incDiff = round2(cur.incomeGeneral - linkedInc);
+  const incMismatch = Math.abs(incDiff) > 1;
+  const kubDiff = round2(cur.returnsFirm - linkedKubAuto);
+  const kubMismatch = Math.abs(kubDiff) > 0.5;
+  const monthTotalSpent = round2(cur.mandatoryTotal + cur.expensesTotal);
 
   const yearMand = round2(yearData.reduce((a, x) => a + x.mandatoryTotal, 0));
   const yearExpGross = round2(yearData.reduce((a, x) => a + x.expensesTotal, 0));
@@ -1901,10 +1920,10 @@ function renderBudget() {
         <div class="kval money ${cur.endBalance>=0?'pos':'neg'}">${fmtRub(cur.endBalance)}</div>
         <div class="ksub">С учётом остатка ${fmtRub(cur.prevBalance)}</div>
       </div>
-      <div class="kpi">
-        <div class="klbl">Чистый итог за месяц</div>
+      <div class="kpi" title="Результат только за выбранный месяц, без переходящего остатка прошлого месяца: (Доходы + Возвраты) − (Обязательные + Повседневные)">
+        <div class="klbl">Доходы − Расходы (месяц)</div>
         <div class="kval money ${cur.netMonth>=0?'pos':'neg'}">${cur.netMonth>=0?'+':''}${fmtRub(cur.netMonth)}</div>
-        <div class="ksub">Приход ${fmtRub(cur.totalInflow)}</div>
+        <div class="ksub">Приход ${fmtRub(cur.totalInflow)} − Расход ${fmtRub(monthTotalSpent)} (без прошл. ост.)</div>
       </div>
       <div class="kpi">
         <div class="klbl">Обязательные расходы</div>
@@ -1925,16 +1944,28 @@ function renderBudget() {
           <button id="bEditInc" class="btn btn-out btn-xs">✏️ Изменить</button>
         </div>
         <table>
-          <tr><td>Общий доход</td><td class="tr b money">${fmtRub(cur.incomeGeneral)}</td></tr>
-          <tr><td class="mut" style="font-size:12px">По таблице «Доходы» (${MONTHS_RU[STATE.budgetMonth-1]})</td><td class="tr" style="font-size:12px">
-            <span class="money mut">${fmtRub(linkedInc)}</span>
-            ${Math.abs(linkedInc - cur.incomeGeneral) > 1 ? `<button id="bPullInc" class="btn btn-out btn-xs" style="margin-left:6px">Подтянуть</button>` : '<span class="bdg bdg-g" style="margin-left:5px">Совпадает</span>'}
-          </td></tr>
-          <tr><td>Возвраты Стройрек</td><td class="tr money">${fmtRub(cur.returnsFirm)}</td></tr>
-          <tr><td class="mut" style="font-size:12px">Из них «Авто» в Сейфе КУБ</td><td class="tr" style="font-size:12px">
-            <span class="money mut">${fmtRub(linkedKubAuto)}</span>
-            ${linkedKubAuto > 0 && Math.abs(linkedKubAuto - cur.returnsFirm) > 0.5 ? `<button id="bPullKub" class="btn btn-out btn-xs" style="margin-left:6px">Подставить</button>` : ''}
-          </td></tr>
+          <tr class="${incMismatch?'row-mismatch':''}">
+            <td class="${incMismatch?'neg b':''}">Общий доход${incMismatch ? ` <span class="bdg bdg-r" title="Расхождение с итогом месяца в таблице «Доходы»">≠ Доходы (${incDiff>0?'+':''}${fmtNum(incDiff)})</span>` : ''}</td>
+            <td class="tr b money ${incMismatch?'neg':''}">${fmtRub(cur.incomeGeneral)}</td>
+          </tr>
+          <tr class="${incMismatch?'row-mismatch-sub':''}">
+            <td class="mut" style="font-size:12px">По таблице «Доходы» (${MONTHS_RU[STATE.budgetMonth-1]})</td>
+            <td class="tr" style="font-size:12px">
+              <span class="money ${incMismatch?'neg b':'mut'}">${fmtRub(linkedInc)}</span>
+              ${incMismatch ? `<button id="bPullInc" class="btn btn-out btn-xs" style="margin-left:6px">Подтянуть</button>` : '<span class="bdg bdg-g" style="margin-left:5px">Совпадает</span>'}
+            </td>
+          </tr>
+          <tr class="${kubMismatch?'row-mismatch':''}">
+            <td class="${kubMismatch?'neg b':''}">Возвраты Стройрек${kubMismatch ? ` <span class="bdg bdg-r" title="Расхождение с суммой «Авто / поездки» в Сейфе КУБ за этот месяц">≠ Сейф КУБ (${kubDiff>0?'+':''}${fmtNum(kubDiff)})</span>` : ''}</td>
+            <td class="tr money ${kubMismatch?'neg b':''}">${fmtRub(cur.returnsFirm)}</td>
+          </tr>
+          <tr class="${kubMismatch?'row-mismatch-sub':''}">
+            <td class="mut" style="font-size:12px">Сверка: «Авто / поездки» в Сейфе КУБ</td>
+            <td class="tr" style="font-size:12px">
+              <span class="money ${kubMismatch?'neg b':'mut'}">${fmtRub(linkedKubAuto)}</span>
+              ${kubMismatch ? `<button id="bPullKub" class="btn btn-out btn-xs" style="margin-left:6px">Подставить</button>` : '<span class="bdg bdg-g" style="margin-left:5px">Совпадает</span>'}
+            </td>
+          </tr>
           <tr><td>Возвраты магазины / покупки</td><td class="tr money">${fmtRub(cur.returnsShop)}</td></tr>
           <tr><td>Остаток прошлого месяца ${cur.rec.prevBalanceOverride !== null ? '<span class="bdg">ручн.</span>' : '<span class="bdg bdg-b">авто</span>'}</td><td class="tr money ${cur.prevBalance>=0?'pos':'neg'}">${fmtRub(cur.prevBalance)}</td></tr>
           <tr style="border-top:2px solid var(--brd)"><td class="b">Итого доступно в месяце</td><td class="tr b money">${fmtRub(cur.totalAvailable)}</td></tr>
@@ -2032,17 +2063,24 @@ function renderBudget() {
       </div>
       <div class="twrap">
         <table class="tbl-matrix">
-          <thead><tr><th>Месяц</th><th class="tr">Доход + возвр.</th><th class="tr">Обязательные</th><th class="tr">Повседневные</th><th class="tr">Чистый итог</th><th class="tr">Баланс на конец</th></tr></thead>
+          <thead><tr><th>Месяц</th><th class="tr">Доход + возвр.</th><th class="tr">Обязательные</th><th class="tr">Повседневные</th><th class="tr" title="Приход месяца минус все расходы месяца (без учёта остатка прошлого месяца)">Доход − Расход</th><th class="tr" title="С учётом переходящего остатка прошлого месяца">Баланс на конец</th></tr></thead>
           <tbody>
-            ${yearData.map(x => `
+            ${yearData.map(x => {
+              const mInc = getIncomeMonthTotal(STATE.budgetYear, x.month);
+              const mKub = getKubAutoReturnsForMonth(STATE.budgetYear, x.month);
+              const badI = Math.abs(x.incomeGeneral - mInc) > 1;
+              const badK = Math.abs(x.returnsFirm - mKub) > 0.5;
+              const warnTxt = [badI ? `Общий доход (${fmtNum(x.incomeGeneral)}) ≠ Доходы (${fmtNum(mInc)})` : '', badK ? `Возвраты Стройрек (${fmtNum(x.returnsFirm)}) ≠ Сейф КУБ Авто (${fmtNum(mKub)})` : ''].filter(Boolean).join('; ');
+              return `
               <tr style="cursor:pointer;${x.month===STATE.budgetMonth?'background:var(--pris)':''}" data-jump-m="${x.month}">
-                <td class="b">${MONTHS_RU[x.month-1]}</td>
-                <td class="tr money">${fmtRub(x.totalInflow)}</td>
+                <td class="b">${MONTHS_RU[x.month-1]}${(badI||badK)?`<span class="inc-dot" title="${esc(warnTxt)}"></span>`:''}</td>
+                <td class="tr money ${(badI||badK)?'neg b':''}" title="${esc(warnTxt)}">${fmtRub(x.totalInflow)}</td>
                 <td class="tr money">${fmtRub(x.mandatoryTotal)}</td>
                 <td class="tr money">${fmtRub(x.expensesTotal)}</td>
                 <td class="tr money ${x.netMonth>=0?'pos':'neg'}">${x.netMonth>=0?'+':''}${fmtRub(x.netMonth)}</td>
                 <td class="tr b money ${x.endBalance>=0?'pos':'neg'}">${fmtRub(x.endBalance)}</td>
-              </tr>`).join('')}
+              </tr>`;
+            }).join('')}
           </tbody>
         </table>
       </div>
@@ -2637,6 +2675,36 @@ function openDayEntryModal(initialDate) {
 }
 
 /* ==================== TAB 2: INCOMES (2017–2026+, NO CRYPTO) ==================== */
+function getIncomeColSourceMeta(col) {
+  const k = col && col.key;
+  if (k === 'firm_buy') {
+    return {
+      kind: 'auto',
+      badge: '⚡ из Фирмы',
+      tip: 'Автоматически пополняется из «🏢 Через фирму» (при добавлении покупки с галочкой «Добавить в Доходы») и из «📅 Ввод за дату». Также можно править вручную кликом по ячейке.'
+    };
+  }
+  if (k === 'firm_zp') {
+    return {
+      kind: 'auto',
+      badge: '⚡ из КУБ',
+      tip: 'Автоматически пополняется из «🔐 Сейф КУБ» (списания «ЗП Усов» и «Компенсация НДС» с галочкой) и из «📅 Ввод за дату». Официальную ЗП и правки можно вносить кликом по ячейке.'
+    };
+  }
+  if (k === 'firm_profit') {
+    return {
+      kind: 'auto',
+      badge: '⚡ из КУБ',
+      tip: 'Автоматически пополняется из «🔐 Сейф КУБ» (списания «Прибыль Усов» с галочкой) и из «📅 Ввод за дату». Также можно править вручную кликом по ячейке.'
+    };
+  }
+  return {
+    kind: 'man',
+    badge: '✏️ вручную',
+    tip: 'Заполняется вручную по клику на ячейку или через окно «📅 Ввод за дату».'
+  };
+}
+
 function renderIncomes() {
   const years = Object.keys(STATE.db.incomes).sort();
   if (!years.includes(STATE.incomeYear)) STATE.incomeYear = years[years.length - 1] || '2026';
@@ -2656,6 +2724,19 @@ function renderIncomes() {
   cols.forEach(c => { colSums[c.key] = round2(yObj.months.reduce((a, m) => a + (Number(m.values[c.key]) || 0), 0)); });
   const sevaSum = round2(cols.filter(c => c.group === 'seva').reduce((a, c) => a + colSums[c.key], 0));
   const sevaPct = curYearObj.sum > 0 ? (sevaSum / curYearObj.sum * 100) : 0;
+  const avgMonths = yObj.months.filter(m => cols.some(c => (Number(m.values[c.key]) || 0) !== 0)).length || 12;
+
+  // Index dailyIncomes entries for the active year so cells can show what came from "Ввод за дату"
+  const dailyMap = {};
+  for (const d of (STATE.db.dailyIncomes || [])) {
+    if (!(d.date || '').startsWith(STATE.incomeYear + '-')) continue;
+    if (!(d.target || '').startsWith('inc:')) continue;
+    const mNum = Number((d.date || '').split('-')[1]);
+    const cKey = d.target.slice(4);
+    const dk = `${mNum}:${cKey}`;
+    if (!dailyMap[dk]) dailyMap[dk] = [];
+    dailyMap[dk].push(d);
+  }
 
   // SVG Bar Chart across all years
   const maxY = Math.max(...yearTotalsByYear.map(x => x.sum), 1);
@@ -2694,7 +2775,7 @@ function renderIncomes() {
     <div class="phead">
       <div>
         <div class="ptitle">${esc((getNavMeta('incomes')||{}).icon||'💰')} ${esc((getNavMeta('incomes')||{}).label||'Доходы')} — ${esc(STATE.incomeYear)} год</div>
-        <div class="mut" style="font-size:12px">Нажмите на любую сумму в таблице для быстрого редактирования (поддерживаются формулы)</div>
+        <div class="mut" style="font-size:12px">Нажмите на любую редактируемую ячейку для правки • столбцы с зелёным фоном считаются автоматически</div>
       </div>
       <div class="tbar">
         <select id="iYearSel" class="inp">${years.map(y => `<option value="${esc(y)}" ${y===STATE.incomeYear?'selected':''}>${esc(y)} год</option>`).join('')}</select>
@@ -2711,8 +2792,8 @@ function renderIncomes() {
       </div>
       <div class="kpi">
         <div class="klbl">В среднем в месяц</div>
-        <div class="kval money">${fmtRub(curYearObj.sum / 12)}</div>
-        <div class="ksub">По 12 месяцам</div>
+        <div class="kval money">${fmtRub(curYearObj.sum / avgMonths)}</div>
+        <div class="ksub">По ${avgMonths} мес.</div>
       </div>
       <div class="kpi">
         <div class="klbl">Итого Сева</div>
@@ -2730,14 +2811,22 @@ function renderIncomes() {
 
     <div class="card">
       <div class="chead"><div class="ctitle">Помесячная таблица (${esc(STATE.incomeYear)})</div></div>
+      <div class="inc-legend">
+        <span><b style="color:var(--pri)">⚡ из Фирмы / из КУБ</b> — автопополнение при добавлении в «Через фирму» и «Сейф КУБ» (с галочкой) + «Ввод за дату» или ручная правка</span>
+        <span><b style="color:var(--txt)">✏️ вручную</b> — заполняется кликом по ячейке или через «📅 Ввод за дату»</span>
+        <span><b style="color:var(--grn)">∑ авто</b> — расчётные столбцы и итоги (заполняются формулой автоматически)</span>
+      </div>
       <div class="twrap">
         <table class="tbl-matrix">
           <thead>
             <tr>
               <th>Месяц</th>
-              ${cols.map(c => `<th class="tr">${esc(c.label)}</th>`).join('')}
-              <th class="tr">Итого Сева</th>
-              <th class="tr">Итого</th>
+              ${cols.map(c => {
+                const sm = getIncomeColSourceMeta(c);
+                return `<th class="tr" title="${esc(sm.tip)}">${esc(c.label)}<span class="inc-src ${sm.kind}">${sm.badge}</span></th>`;
+              }).join('')}
+              <th class="tr col-calc" title="Считается автоматически: сумма столбцов Севы (Покупки + ЗП + Прибыль)">Итого Сева<span class="inc-src calc">∑ авто</span></th>
+              <th class="tr col-calc" title="Считается автоматически: сумма всех столбцов месяца">Итого<span class="inc-src calc">∑ авто</span></th>
             </tr>
           </thead>
           <tbody>
@@ -2749,23 +2838,36 @@ function renderIncomes() {
                 ${cols.map(c => {
                   const v = Number(m.values[c.key]) || 0;
                   const f = m.formulas && m.formulas[c.key];
-                  return `<td class="tr money"><span class="cedit" title="${f ? '='+esc(f) : 'Нажмите для правки'}" data-im="${m.month}" data-ik="${esc(c.key)}">${v ? fmtNum(v) : '<span class="mut">—</span>'}</span></td>`;
+                  const dList = dailyMap[`${m.month}:${c.key}`] || [];
+                  const sm = getIncomeColSourceMeta(c);
+                  const tipParts = [];
+                  if (f) tipParts.push('Формула: =' + f);
+                  if (dList.length) tipParts.push(`Из «Ввод за дату»: ${dList.length} зап. (${fmtRub(dList.reduce((a,x)=>a+(Number(x.amount)||0),0))})`);
+                  tipParts.push(sm.tip);
+                  const mark = dList.length ? ' <span style="font-size:10px;color:var(--pri)" title="Есть записи из «Ввод за дату»">📅</span>' : '';
+                  return `<td class="tr money"><span class="cedit" title="${esc(tipParts.join(' • '))}" data-im="${m.month}" data-ik="${esc(c.key)}">${v ? fmtNum(v) : '<span class="mut">—</span>'}${mark}</span></td>`;
                 }).join('')}
-                <td class="tr b money">${fmtNum(mSeva)}</td>
-                <td class="tr b money pos">${fmtNum(mTot)}</td>
+                <td class="tr b money col-calc" title="Авторасчёт: сумма столбцов Севы">${fmtNum(mSeva)}</td>
+                <td class="tr b money pos col-calc" title="Авторасчёт: сумма всех столбцов месяца">${fmtNum(mTot)}</td>
               </tr>`;
             }).join('')}
             <tr style="border-top:2px solid var(--brd);background:var(--alt)">
               <td class="b">Итого, ₽</td>
               ${cols.map(c => `<td class="tr b money">${fmtNum(colSums[c.key])}</td>`).join('')}
-              <td class="tr b money">${fmtNum(sevaSum)}</td>
-              <td class="tr b money pos">${fmtNum(curYearObj.sum)}</td>
+              <td class="tr b money col-calc">${fmtNum(sevaSum)}</td>
+              <td class="tr b money pos col-calc">${fmtNum(curYearObj.sum)}</td>
             </tr>
             <tr style="background:var(--alt)">
               <td class="mut">Доля, %</td>
               ${cols.map(c => `<td class="tr mut">${curYearObj.sum ? (colSums[c.key]/curYearObj.sum*100).toFixed(1)+'%' : '—'}</td>`).join('')}
-              <td class="tr mut b">${sevaPct.toFixed(1)}%</td>
-              <td class="tr mut b">100%</td>
+              <td class="tr mut b col-calc">${sevaPct.toFixed(1)}%</td>
+              <td class="tr mut b col-calc">100%</td>
+            </tr>
+            <tr style="background:var(--alt);border-top:1px dashed var(--brd)">
+              <td class="b" title="Среднее значение за месяц (деление итога на ${avgMonths} мес.)">Среднее / мес., ₽</td>
+              ${cols.map(c => `<td class="tr money">${fmtNum(colSums[c.key] / avgMonths)}</td>`).join('')}
+              <td class="tr b money col-calc">${fmtNum(sevaSum / avgMonths)}</td>
+              <td class="tr b money pos col-calc">${fmtNum(curYearObj.sum / avgMonths)}</td>
             </tr>
           </tbody>
         </table>
@@ -2810,10 +2912,20 @@ function renderIncomes() {
     const mNum = Number(sp.dataset.im);
     const key = sp.dataset.ik;
     const col = cols.find(c => c.key === key);
+    const sm = getIncomeColSourceMeta(col);
     const mRow = yObj.months.find(x => x.month === mNum);
     const curVal = mRow.values[key] || 0;
     const curF = (mRow.formulas && mRow.formulas[key]) || '';
+    const dList = dailyMap[`${mNum}:${key}`] || [];
     openModal(`${MONTHS_RU[mNum-1]} ${STATE.incomeYear} — ${col.label}`, `
+      <div class="lstat" style="margin-top:0;margin-bottom:10px;background:var(--alt);color:var(--txt);border-color:var(--brd)">
+        <b>Источник (${sm.badge}):</b> ${esc(sm.tip)}
+      </div>
+      ${dList.length ? `
+        <div style="margin-bottom:10px;padding:8px 10px;border-radius:8px;background:var(--pris);font-size:12px">
+          <div class="b" style="margin-bottom:4px">📅 Внесено через «Ввод за дату» (${dList.length} зап.):</div>
+          ${dList.map(d => `<div style="display:flex;justify-content:space-between;gap:8px"><span>${esc(d.date)}${d.desc?' — '+esc(d.desc):''}</span><span class="money b">${fmtRub(d.amount)}</span></div>`).join('')}
+        </div>` : ''}
       <div class="fld">
         <label>Сумма или формула сложения (например: 15000+5568)</label>
         <input id="icVal" class="inp" value="${esc(curF || curVal || '')}" placeholder="0">
@@ -2837,7 +2949,6 @@ function renderIncomes() {
     });
   });
 }
-
 
 /* ==================== CROSS-LINK HELPERS ==================== */
 function addToIncomeCell(dateStr, colKey, amount, addFormulaStr = '') {
@@ -5856,7 +5967,7 @@ function renderSettings() {
   $('mainView').innerHTML = `
     <div class="phead">
       <div>
-        <div class="ptitle">⚙️ Настройки, автономность и защита <span class="bdg bdg-b" style="vertical-align:middle">v4.3</span></div>
+        <div class="ptitle">⚙️ Настройки, автономность и защита <span class="bdg bdg-b" style="vertical-align:middle">v4.4</span></div>
         <div class="mut" style="font-size:12px">Локальная работа без интернета, облако Dropbox, экспорт Excel и смена мастер-пароля</div>
       </div>
     </div>
