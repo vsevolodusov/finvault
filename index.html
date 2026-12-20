@@ -300,6 +300,22 @@ table.tbl-matrix tr:hover td:first-child{background:var(--alt)}
   .col-row{flex-wrap:wrap}
   .col-row select{flex:1;width:auto!important}
 }
+
+/* === v4: QUICK UNLOCK, BIOMETRIC & AUTO-EXPORT FOLDER === */
+.fbanner{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 14px;background:var(--ambs);border-bottom:1px solid rgba(217,119,6,.35);font-size:12.5px;flex-wrap:wrap}
+.qbtn-bio{background:linear-gradient(135deg,#2563eb,#059669);color:#fff;font-size:15px;padding:12px 14px;border-radius:11px;box-shadow:0 6px 18px rgba(37,99,235,.32);margin-bottom:8px}
+.qbtn-bio:hover:not(:disabled){filter:brightness(1.06)}
+.qbtn-inst{background:#059669;color:#fff;font-size:15px;padding:12px 14px;border-radius:11px;box-shadow:0 6px 18px rgba(5,150,105,.28);margin-bottom:8px}
+.qbtn-inst:hover:not(:disabled){filter:brightness(1.06)}
+.amode-grid{display:grid;grid-template-columns:1fr;gap:7px;margin-bottom:10px}
+.amode-card{display:flex;align-items:flex-start;gap:10px;padding:9px 11px;border-radius:10px;border:1.5px solid var(--brd);background:var(--alt);text-align:left;cursor:pointer;transition:all .12s}
+.amode-card:hover:not(:disabled){border-color:var(--pri)}
+.amode-card.active{border-color:var(--pri);background:var(--pris)}
+.amode-card:disabled{opacity:.5;cursor:not-allowed}
+.amode-ico{font-size:20px;line-height:1.1;flex-shrink:0;margin-top:1px}
+.amode-txt{flex:1;min-width:0}
+.amode-t{font-weight:700;font-size:13px}
+.amode-d{font-size:11.5px;color:var(--mut);margin-top:2px;line-height:1.3}
 </style>
 </head>
 <body>
@@ -307,9 +323,14 @@ table.tbl-matrix tr:hover td:first-child{background:var(--alt)}
   <div class="lock-box">
     <div class="lock-top">
       <div class="lock-ico">₽</div>
-      <div><div style="font-size:20px;font-weight:800">FinVault</div><div style="font-size:12px;color:#94a3b8">Единая зашифрованная база • AES-256-GCM</div></div>
+      <div><div style="font-size:20px;font-weight:800">FinVault</div><div style="font-size:12px;color:#94a3b8">Единая зашифрованная база • AES-256-GCM • v4.1</div></div>
     </div>
     <div id="unlockView" class="hidden">
+      <div id="quickUnlockBox" class="hidden" style="margin-bottom:10px">
+        <button id="btnQuickBiometric" class="btn qbtn-bio btn-bl hidden">👆 Войти по отпечатку / Face ID</button>
+        <button id="btnQuickInstant" class="btn qbtn-inst btn-bl hidden">⚡ Войти без пароля</button>
+        <div class="ldiv" style="margin:10px 0 8px">или введите мастер-пароль</div>
+      </div>
       <div class="fld"><label for="unlockPass">Мастер-пароль</label><input id="unlockPass" type="password" autocomplete="current-password" placeholder="Введите пароль от базы"></div>
       <button id="btnUnlock" class="btn btn-pri btn-bl">🔓 Разблокировать</button>
       <div id="unlockStatus" class="lstat hidden"></div>
@@ -342,7 +363,7 @@ table.tbl-matrix tr:hover td:first-child{background:var(--alt)}
       </div>
     </div>
     <div class="pills">
-      <span class="pill">PBKDF2 600k</span><span class="pill">AES-256-GCM</span><span class="pill">Анти-брутфорс</span><span class="pill">Автоблокировка</span><span class="pill">Dropbox PKCE</span>
+      <span class="pill">PBKDF2 600k</span><span class="pill">AES-256-GCM</span><span class="pill">Анти-брутфорс</span><span class="pill">Автоблокировка</span><span class="pill">Dropbox PKCE</span><span class="pill">Отпечаток / Face ID</span><span class="pill">Офлайн PWA</span>
     </div>
   </div>
 </div>
@@ -358,6 +379,13 @@ table.tbl-matrix tr:hover td:first-child{background:var(--alt)}
       <button id="btnSettingsTop" class="ibtn" title="Настройки">⚙️</button>
     </div>
   </header>
+  <div id="folderPermBanner" class="fbanner hidden">
+    <span id="folderPermText">📁 Папка автовыгрузки подключена — подтвердите доступ на этот сеанс</span>
+    <div style="display:flex;gap:6px;flex-wrap:wrap">
+      <button id="btnGrantFolderPerm" class="btn btn-pri btn-xs">🔓 Разрешить запись</button>
+      <button id="btnDismissFolderBanner" class="btn btn-out btn-xs">Позже</button>
+    </div>
+  </div>
   <div class="layout">
     <nav class="sidebar" id="sidebarNav">
       <button class="nitem active" data-tab="budget">📊 Бюджет</button>
@@ -438,6 +466,15 @@ const STATE = {
   hiddenAt: 0,
   pendingImportDb: null,
   localFileHandle: null,
+  backupDirHandle: null,
+  backupDirPerm: 'none', // 'none' | 'prompt' | 'granted' | 'denied'
+  dirAutoVault: localStorage.getItem('fv_dir_auto_vault') !== '0',
+  dirAutoExcel: localStorage.getItem('fv_dir_auto_excel') !== '0',
+  dirDailyCopy: localStorage.getItem('fv_dir_daily_copy') !== '0',
+  lastDirSyncAt: localStorage.getItem('fv_dir_last_at') || '',
+  quickUnlockMode: 'password', // 'password' | 'instant' | 'biometric'
+  quickAutoPrompt: localStorage.getItem('fv_quick_auto') !== '0',
+  biometricAvail: false,
   isOnline: navigator.onLine !== false,
   mobileCardMode: localStorage.getItem('fv_card_mode') !== '0'
 };
@@ -606,6 +643,37 @@ const IDBStore = {
       });
     } catch {}
     Object.keys(localStorage).filter(k => k.startsWith(this.lsPrefix)).forEach(k => localStorage.removeItem(k));
+  },
+  async getStrict(key) {
+    try {
+      const db = await this.open();
+      return await new Promise((res, rej) => {
+        const tx = db.transaction('kv', 'readonly');
+        const r = tx.objectStore('kv').get(key);
+        r.onsuccess = () => res(r.result === undefined ? null : r.result);
+        r.onerror = () => rej(r.error);
+      });
+    } catch { return null; }
+  },
+  async setStrict(key, val) {
+    const db = await this.open();
+    await new Promise((res, rej) => {
+      const tx = db.transaction('kv', 'readwrite');
+      tx.objectStore('kv').put(val, key);
+      tx.oncomplete = () => res();
+      tx.onerror = () => rej(tx.error);
+    });
+  },
+  async deleteStrict(key) {
+    try {
+      const db = await this.open();
+      await new Promise((res, rej) => {
+        const tx = db.transaction('kv', 'readwrite');
+        tx.objectStore('kv').delete(key);
+        tx.oncomplete = () => res();
+        tx.onerror = () => rej(tx.error);
+      });
+    } catch {}
   }
 };
 
@@ -638,6 +706,320 @@ const LocalFileSync = {
     } catch (e) {
       toast('Не удалось записать в привязанный файл: ' + e.message, 'warn');
       STATE.localFileHandle = null;
+      return false;
+    }
+  }
+};
+
+
+/* ==================== LOCAL FOLDER AUTO-EXPORT (VAULT + EXCEL TO CHOSEN PATH) ==================== */
+const LocalFolderSync = {
+  supported() { return typeof window.showDirectoryPicker === 'function'; },
+  async loadSavedHandle() {
+    if (!this.supported()) { STATE.backupDirHandle = null; STATE.backupDirPerm = 'none'; return; }
+    try {
+      const h = await IDBStore.getStrict('backup_dir_handle');
+      if (h && typeof h.getFileHandle === 'function') {
+        STATE.backupDirHandle = h;
+        STATE.backupDirPerm = await h.queryPermission({ mode: 'readwrite' });
+      } else {
+        STATE.backupDirHandle = null;
+        STATE.backupDirPerm = 'none';
+      }
+    } catch {
+      STATE.backupDirHandle = null;
+      STATE.backupDirPerm = 'none';
+    }
+    this.updatePermBanner();
+  },
+  updatePermBanner() {
+    const b = $('folderPermBanner');
+    if (!b) return;
+    const show = !!(STATE.db && STATE.backupDirHandle && STATE.backupDirPerm === 'prompt' && sessionStorage.getItem('fv_hide_fbanner') !== '1');
+    b.classList.toggle('hidden', !show);
+    if (show && $('folderPermText')) {
+      $('folderPermText').textContent = `📁 Папка автовыгрузки «${STATE.backupDirHandle.name}» — подтвердите доступ на этот сеанс для автосохранения базы и Excel`;
+    }
+  },
+  async pickFolder() {
+    if (!this.supported()) {
+      toast('Выбор папки на диске поддерживается в Chrome, Edge и Яндекс Браузере на ПК', 'warn');
+      return false;
+    }
+    try {
+      const handle = await window.showDirectoryPicker({ mode: 'readwrite', id: 'finvault_backup' });
+      const perm = await handle.requestPermission({ mode: 'readwrite' });
+      if (perm !== 'granted') { toast('Доступ на запись в папку не выдан', 'warn'); return false; }
+      STATE.backupDirHandle = handle;
+      STATE.backupDirPerm = 'granted';
+      try { await IDBStore.setStrict('backup_dir_handle', handle); } catch {}
+      sessionStorage.removeItem('fv_hide_fbanner');
+      this.updatePermBanner();
+      const res = await this.syncNow(STATE.envelope, { forceDaily: true, quiet: false });
+      return res.ok;
+    } catch (e) {
+      if (e.name !== 'AbortError') toast('Ошибка выбора папки: ' + e.message, 'err');
+      return false;
+    }
+  },
+  async requestAccess() {
+    if (!STATE.backupDirHandle) return false;
+    try {
+      const perm = await STATE.backupDirHandle.requestPermission({ mode: 'readwrite' });
+      STATE.backupDirPerm = perm;
+      this.updatePermBanner();
+      if (perm === 'granted') {
+        await this.syncNow(STATE.envelope, { forceDaily: false, quiet: false });
+        return true;
+      }
+      toast('Доступ к папке отклонён', 'warn');
+      return false;
+    } catch (e) {
+      toast('Не удалось получить доступ к папке: ' + e.message, 'err');
+      return false;
+    }
+  },
+  async disconnect() {
+    STATE.backupDirHandle = null;
+    STATE.backupDirPerm = 'none';
+    await IDBStore.deleteStrict('backup_dir_handle');
+    this.updatePermBanner();
+  },
+  async writeFile(dirHandle, filename, content) {
+    const fh = await dirHandle.getFileHandle(filename, { create: true });
+    const w = await fh.createWritable();
+    await w.write(content);
+    await w.close();
+  },
+  async syncNow(envelope, opts = {}) {
+    if (!STATE.backupDirHandle) return { ok: false, reason: 'no_handle' };
+    try {
+      const perm = await STATE.backupDirHandle.queryPermission({ mode: 'readwrite' });
+      STATE.backupDirPerm = perm;
+      this.updatePermBanner();
+      if (perm !== 'granted') return { ok: false, reason: 'no_perm' };
+
+      const written = [];
+      const envText = envelope ? JSON.stringify(envelope, null, 2) : null;
+      let xlsText = null;
+
+      if (STATE.dirAutoVault && envText) {
+        await this.writeFile(STATE.backupDirHandle, 'finance_vault.enc.json', envText);
+        written.push('база');
+      }
+      if (STATE.dirAutoExcel && STATE.db) {
+        const built = buildExcelWorkbookXml();
+        xlsText = built.xml;
+        await this.writeFile(STATE.backupDirHandle, 'FinVault_Export.xls', xlsText);
+        written.push(`Excel (${built.sheetCount} л.)`);
+      }
+      if (STATE.dirDailyCopy) {
+        const today = todayIso();
+        if (opts.forceDaily || localStorage.getItem('fv_dir_last_daily') !== today) {
+          const sub = await STATE.backupDirHandle.getDirectoryHandle('backups', { create: true });
+          if (STATE.dirAutoVault && envText) {
+            await this.writeFile(sub, `finance_vault_${today}.enc.json`, envText);
+          }
+          if (STATE.dirAutoExcel && STATE.db) {
+            if (!xlsText) xlsText = buildExcelWorkbookXml().xml;
+            await this.writeFile(sub, `FinVault_Export_${today}.xls`, xlsText);
+          }
+          localStorage.setItem('fv_dir_last_daily', today);
+        }
+      }
+      const nowStr = new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+      STATE.lastDirSyncAt = `${todayIso()} ${nowStr}`;
+      localStorage.setItem('fv_dir_last_at', STATE.lastDirSyncAt);
+      if (!opts.quiet && written.length) {
+        toast(`Папка «${STATE.backupDirHandle.name}»: сохранено (${written.join(' + ')})`);
+      }
+      return { ok: true, written };
+    } catch (e) {
+      if (!opts.quiet) toast('Ошибка записи в папку: ' + e.message, 'warn');
+      return { ok: false, error: e.message };
+    }
+  }
+};
+
+/* ==================== DEVICE QUICK UNLOCK & BIOMETRIC (WEBAUTHN FINGERPRINT / FACE ID) ==================== */
+const DeviceAuth = {
+  KEY: 'device_unlock_cfg',
+  async isBiometricAvailable() {
+    if (!window.PublicKeyCredential || !navigator.credentials) return false;
+    if (window.location.protocol === 'file:') return false;
+    try {
+      return await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
+    } catch {
+      return false;
+    }
+  },
+  async getValidConfig(envelope) {
+    const cfg = await IDBStore.getStrict(this.KEY);
+    if (!cfg || !cfg.cryptoKey || !cfg.saltB64) return null;
+    if (envelope && cfg.saltB64 !== envelope.salt) return null;
+    if (cfg.mode !== 'instant' && cfg.mode !== 'biometric') return null;
+    if (cfg.mode === 'biometric' && !cfg.credIdB64) return null;
+    return cfg;
+  },
+  async syncState() {
+    STATE.biometricAvail = await this.isBiometricAvailable();
+    const cfg = await this.getValidConfig(STATE.envelope);
+    STATE.quickUnlockMode = cfg ? cfg.mode : 'password';
+    return cfg;
+  },
+  async disable() {
+    await IDBStore.deleteStrict(this.KEY);
+    STATE.quickUnlockMode = 'password';
+  },
+  async enableInstant() {
+    if (!STATE.cryptoKey || !STATE.saltB64) { toast('Сначала разблокируйте базу', 'err'); return false; }
+    try {
+      const cfg = {
+        mode: 'instant',
+        cryptoKey: STATE.cryptoKey,
+        saltB64: STATE.saltB64,
+        credIdB64: null,
+        enabledAt: new Date().toISOString()
+      };
+      await IDBStore.setStrict(this.KEY, cfg);
+      const check = await IDBStore.getStrict(this.KEY);
+      if (!check || !check.cryptoKey) throw new Error('Хранилище IndexedDB недоступно (возможно, режим инкогнито)');
+      STATE.quickUnlockMode = 'instant';
+      sessionStorage.removeItem('fv_manual_lock');
+      toast('Вход без пароля на этом устройстве включён');
+      return true;
+    } catch (e) {
+      toast('Не удалось включить быстрый вход: ' + e.message, 'err');
+      return false;
+    }
+  },
+  async enableBiometric() {
+    if (!STATE.cryptoKey || !STATE.saltB64) { toast('Сначала разблокируйте базу', 'err'); return false; }
+    if (window.location.protocol === 'file:') {
+      toast('Сканер отпечатка работает только на HTTPS (GitHub Pages) или localhost', 'err');
+      return false;
+    }
+    if (!(await this.isBiometricAvailable())) {
+      toast('На этом устройстве или в этом браузере не найден датчик отпечатка / Face ID / Windows Hello', 'err');
+      return false;
+    }
+    try {
+      const challenge = crypto.getRandomValues(new Uint8Array(32));
+      const userId = crypto.getRandomValues(new Uint8Array(16));
+      const rpObj = { name: 'FinVault' };
+      if (window.location.hostname) rpObj.id = window.location.hostname;
+      const cred = await navigator.credentials.create({
+        publicKey: {
+          challenge,
+          rp: rpObj,
+          user: { id: userId, name: 'finvault-owner', displayName: 'Владелец FinVault' },
+          pubKeyCredParams: [
+            { type: 'public-key', alg: -7 },
+            { type: 'public-key', alg: -257 }
+          ],
+          authenticatorSelection: {
+            authenticatorAttachment: 'platform',
+            userVerification: 'required',
+            residentKey: 'discouraged',
+            requireResidentKey: false
+          },
+          timeout: 60000,
+          attestation: 'none'
+        }
+      });
+      if (!cred || !cred.rawId) throw new Error('Биометрия не подтверждена');
+      const credIdB64 = b64Enc(new Uint8Array(cred.rawId));
+      const cfg = {
+        mode: 'biometric',
+        cryptoKey: STATE.cryptoKey,
+        saltB64: STATE.saltB64,
+        credIdB64,
+        enabledAt: new Date().toISOString()
+      };
+      await IDBStore.setStrict(this.KEY, cfg);
+      const check = await IDBStore.getStrict(this.KEY);
+      if (!check || !check.cryptoKey) throw new Error('IndexedDB недоступен для сохранения ключа');
+      STATE.quickUnlockMode = 'biometric';
+      sessionStorage.removeItem('fv_manual_lock');
+      toast('Вход по отпечатку пальца / Face ID включён!');
+      return true;
+    } catch (e) {
+      if (e.name === 'NotAllowedError') toast('Подтверждение биометрии отменено', 'warn');
+      else toast('Ошибка настройки биометрии: ' + e.message, 'err');
+      return false;
+    }
+  },
+  async refreshKeyAfterPasswordChange() {
+    const cfg = await IDBStore.getStrict(this.KEY);
+    if (!cfg || !STATE.cryptoKey || !STATE.saltB64) return;
+    cfg.cryptoKey = STATE.cryptoKey;
+    cfg.saltB64 = STATE.saltB64;
+    try { await IDBStore.setStrict(this.KEY, cfg); } catch {}
+  },
+  async unlockInstant(silent = false) {
+    if (!STATE.envelope) return false;
+    const cfg = await this.getValidConfig(STATE.envelope);
+    if (!cfg || cfg.mode !== 'instant') return false;
+    try {
+      const { data, key, saltB64 } = await CryptoVault.decryptEnvelopeWithKey(STATE.envelope, cfg.cryptoKey);
+      BruteGuard.reset();
+      STATE.db = data;
+      STATE.cryptoKey = key;
+      STATE.saltB64 = saltB64;
+      sessionStorage.removeItem('fv_manual_lock');
+      await enterApp();
+      return true;
+    } catch (e) {
+      await this.disable();
+      if (!silent) toast('Ключ быстрого входа устарел — введите мастер-пароль', 'warn');
+      return false;
+    }
+  },
+  async unlockBiometric(isAuto = false) {
+    if (!STATE.envelope) return false;
+    const cfg = await this.getValidConfig(STATE.envelope);
+    if (!cfg || cfg.mode !== 'biometric') return false;
+    const stEl = $('unlockStatus');
+    try {
+      if (!isAuto && stEl) {
+        stEl.className = 'lstat';
+        stEl.classList.remove('hidden');
+        stEl.textContent = '👆 Приложите палец к сканеру или подтвердите Face ID...';
+      }
+      const challenge = crypto.getRandomValues(new Uint8Array(32));
+      const credId = b64Dec(cfg.credIdB64);
+      const getOpts = {
+        challenge,
+        allowCredentials: [{ type: 'public-key', id: credId, transports: ['internal'] }],
+        userVerification: 'required',
+        timeout: 60000
+      };
+      if (window.location.hostname) getOpts.rpId = window.location.hostname;
+      const assertion = await navigator.credentials.get({ publicKey: getOpts });
+      if (!assertion || !assertion.rawId || b64Enc(new Uint8Array(assertion.rawId)) !== cfg.credIdB64) {
+        throw new Error('Отпечаток не совпал');
+      }
+      const { data, key, saltB64 } = await CryptoVault.decryptEnvelopeWithKey(STATE.envelope, cfg.cryptoKey);
+      BruteGuard.reset();
+      STATE.db = data;
+      STATE.cryptoKey = key;
+      STATE.saltB64 = saltB64;
+      sessionStorage.removeItem('fv_manual_lock');
+      if (stEl) stEl.classList.add('hidden');
+      await enterApp();
+      return true;
+    } catch (e) {
+      if (isAuto) {
+        if (stEl) {
+          stEl.className = 'lstat';
+          stEl.classList.remove('hidden');
+          stEl.textContent = '👆 Нажмите кнопку «Войти по отпечатку / Face ID» выше (браузер требует нажатие для запуска сканера)';
+        }
+      } else {
+        if (stEl) stEl.classList.add('hidden');
+        if (e.name === 'NotAllowedError') toast('Сканирование отменено — нажмите кнопку снова или введите пароль', 'warn');
+        else toast('Ошибка биометрии: ' + e.message, 'err');
+      }
       return false;
     }
   }
@@ -686,6 +1068,14 @@ const CryptoVault = {
     const ct = b64Dec(envelope.ciphertext);
     const iters = envelope.iterations || KDF_ITERS;
     const key = await this.deriveKey(password, salt, iters);
+    const plainBuf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ct);
+    const data = JSON.parse(new TextDecoder().decode(plainBuf));
+    return { data, key, saltB64: envelope.salt };
+  },
+  async decryptEnvelopeWithKey(envelope, key) {
+    if (!envelope || envelope.format !== 'FINVAULT_E2EE_V1') throw new Error('Неверный формат зашифрованной базы');
+    const iv = b64Dec(envelope.iv);
+    const ct = b64Dec(envelope.ciphertext);
     const plainBuf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ct);
     const data = JSON.parse(new TextDecoder().decode(plainBuf));
     return { data, key, saltB64: envelope.salt };
@@ -902,7 +1292,7 @@ const DropboxSync = {
 };
 
 /* ==================== EXCEL MULTI-SHEET EXPORT (SPREADSHEETML XML) ==================== */
-function exportExcelWorkbook() {
+function buildExcelWorkbookXml() {
   const db = STATE.db;
   const xEsc = (v) => String(v == null ? '' : v)
     .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
@@ -1028,8 +1418,13 @@ function exportExcelWorkbook() {
     '<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">' +
     sheets.join('') +
     '</Workbook>';
+  return { xml, sheetCount: sheets.length };
+}
+
+function exportExcelWorkbook() {
+  const { xml, sheetCount } = buildExcelWorkbookXml();
   downloadBlob(new Blob([xml], { type: 'application/vnd.ms-excel;charset=utf-8' }), `FinVault_Export_${todayIso()}.xls`);
-  toast(`Экспорт в Excel (${sheets.length} л.) выполнен`);
+  toast(`Экспорт в Excel (${sheetCount} л.) выполнен`);
 }
 
 function downloadBlob(blob, filename) {
@@ -1057,16 +1452,22 @@ async function saveVault(triggerCloud = true) {
   if (STATE.localFileHandle) {
     await LocalFileSync.writeEnvelope(env);
   }
+  let dirOk = false;
+  if (STATE.backupDirHandle && (STATE.dirAutoVault || STATE.dirAutoExcel)) {
+    const dirRes = await LocalFolderSync.syncNow(env, { forceDaily: false, quiet: true });
+    dirOk = !!dirRes.ok;
+  }
   STATE.dirty = true;
   await IDBStore.set('vault_dirty', true);
   if (STATE.dboxRefresh && STATE.autoSync && triggerCloud) {
     if (navigator.onLine === false) {
-      updateSyncBadge('dirty', 'Офлайн (в очереди)');
+      updateSyncBadge('dirty', dirOk ? 'Офлайн • Папка OK' : 'Офлайн (в очереди)');
     } else {
       await pushToDropbox(false);
     }
   } else {
-    if (STATE.localFileHandle) updateSyncBadge('synced', 'Файл ПК OK');
+    if (dirOk) updateSyncBadge('synced', 'Папка ПК OK');
+    else if (STATE.localFileHandle) updateSyncBadge('synced', 'Файл ПК OK');
     else if (STATE.dboxRefresh) updateSyncBadge('dirty', 'Не отправлено');
     else updateSyncBadge('synced', 'Автономно (шифр.)');
   }
@@ -4932,26 +5333,64 @@ function renderSettings() {
   $('mainView').innerHTML = `
     <div class="phead">
       <div>
-        <div class="ptitle">⚙️ Настройки, автономность и защита</div>
+        <div class="ptitle">⚙️ Настройки, автономность и защита <span class="bdg bdg-b" style="vertical-align:middle">v4.1</span></div>
         <div class="mut" style="font-size:12px">Локальная работа без интернета, облако Dropbox, экспорт Excel и смена мастер-пароля</div>
       </div>
     </div>
 
     <div class="g2">
-      <!-- Autonomous & Backup -->
+      <!-- Autonomous & Auto-Export Folder -->
       <div class="card">
-        <div class="chead"><div class="ctitle">📡 Автономная работа и файлы</div><span class="bdg ${navigator.onLine?'bdg-g':'bdg-b'}">${navigator.onLine?'Онлайн':'Автономно (офлайн)'}</span></div>
-        <p class="mut" style="font-size:12.5px;margin-bottom:11px">
-          Приложение полностью автономно: код не зависит от интернета, а зашифрованная база (<b>${envKb} КБ</b>) хранится в защищённом локальном хранилище браузера.
+        <div class="chead">
+          <div class="ctitle">📁 Автовыгрузка и офлайн-файлы</div>
+          <span class="bdg ${navigator.onLine?'bdg-g':'bdg-b'}">${navigator.onLine?'Онлайн (офлайн готов)':'Автономно (офлайн)'}</span>
+        </div>
+        <p class="mut" style="font-size:12.5px;margin-bottom:10px">
+          Приложение работает полностью <b>без интернета</b> (кэш PWA + база <b>${envKb} КБ</b> в IndexedDB). При появлении сети изменения сами уйдут в Dropbox.
         </p>
-        <div style="display:flex;flex-direction:column;gap:8px">
+
+        ${LocalFolderSync.supported() ? `
+          <div style="padding:10px 11px;border-radius:10px;background:var(--alt);border:1px solid var(--brd);margin-bottom:10px">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px;flex-wrap:wrap">
+              <span class="b" style="font-size:13px">📂 Папка автовыгрузки (хранилище + Excel)</span>
+              ${STATE.backupDirHandle
+                ? (STATE.backupDirPerm === 'granted'
+                    ? '<span class="bdg bdg-g">Активна</span>'
+                    : '<span class="bdg bdg-r">Нужно подтвердить</span>')
+                : '<span class="bdg">Не выбрана</span>'}
+            </div>
+            ${STATE.backupDirHandle ? `
+              <div style="font-size:12px;margin-bottom:8px">
+                Папка: <b>${esc(STATE.backupDirHandle.name)}</b>
+                ${STATE.lastDirSyncAt ? `<span class="mut"> • посл. выгрузка: ${esc(STATE.lastDirSyncAt)}</span>` : ''}
+              </div>
+            ` : `<div class="mut" style="font-size:12px;margin-bottom:8px">Выберите папку на ПК (например, на диске D: или папку Яндекс.Диск/Dropbox) — при каждом изменении туда автоматически будут выгружаться и зашифрованная база, и таблица Excel.</div>`}
+            <label class="chk"><input type="checkbox" id="stDirVault" ${STATE.dirAutoVault?'checked':''}> Выгружать зашифрованное хранилище (<code>finance_vault.enc.json</code>)</label>
+            <label class="chk"><input type="checkbox" id="stDirExcel" ${STATE.dirAutoExcel?'checked':''}> Выгружать все таблицы в Excel (<code>FinVault_Export.xls</code>)</label>
+            <label class="chk"><input type="checkbox" id="stDirDaily" ${STATE.dirDailyCopy?'checked':''}> Сохранять ежедневные копии в подпапку <code>backups/</code></label>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">
+              <button id="stPickFolder" class="btn btn-pri btn-sm">📁 ${STATE.backupDirHandle?'Сменить папку':'Выбрать папку на ПК'}</button>
+              ${STATE.backupDirHandle && STATE.backupDirPerm !== 'granted' ? '<button id="stGrantDir" class="btn btn-ok btn-sm">🔓 Подтвердить доступ</button>' : ''}
+              ${STATE.backupDirHandle && STATE.backupDirPerm === 'granted' ? '<button id="stSyncDirNow" class="btn btn-ok btn-sm">⬇️ Выгрузить сейчас</button>' : ''}
+              ${STATE.backupDirHandle ? '<button id="stUnbindDir" class="btn btn-out btn-sm" style="color:var(--red)">Отвязать</button>' : ''}
+            </div>
+          </div>
+        ` : `
+          <div class="lstat" style="background:var(--alt);color:var(--mut);border-color:var(--brd);margin:0 0 10px">
+            Прямая автозапись в папку диска доступна в браузерах Chrome/Edge на ПК. На смартфоне для автосинхронизации используйте Dropbox (на ПК он сам сложит файл в папку) или ручное скачивание ниже.
+          </div>
+        `}
+
+        <div style="display:flex;flex-direction:column;gap:7px">
           ${LocalFileSync.supported() ? `
-            <button id="stBindFile" class="btn btn-pri btn-bl">
-              💾 ${STATE.localFileHandle ? 'Файл привязан: ' + esc(STATE.localFileHandle.name) + ' (сменить)' : 'Привязать локальный файл на ПК (автосохранение в папку Dropbox/диск)'}
+            <button id="stBindFile" class="btn btn-out btn-sm btn-bl">
+              💾 ${STATE.localFileHandle ? 'Одиночный файл: ' + esc(STATE.localFileHandle.name) + ' (сменить)' : 'Привязать один файл .enc.json (альтернатива папке)'}
             </button>` : ''}
-          <button id="stDlEnc" class="btn btn-out btn-bl">🔐 Скачать зашифрованную базу (.enc.json)</button>
-          <button id="stExportXls" class="btn btn-ok btn-bl">📊 Экспорт всех таблиц в Excel (.xls)</button>
-          <button id="stImportFile" class="btn btn-out btn-bl">📂 Импортировать / заменить базу из файла (.json)</button>
+          <div style="display:flex;gap:7px;flex-wrap:wrap">
+            <button id="stDlEnc" class="btn btn-out btn-sm" style="flex:1">🔐 Скачать .enc.json</button>
+            <button id="stExportXls" class="btn btn-ok btn-sm" style="flex:1">📊 Скачать Excel (.xls)</button>
+          </div>
+          <button id="stImportFile" class="btn btn-out btn-sm btn-bl">📂 Импортировать / заменить базу из файла (.json)</button>
         </div>
       </div>
 
@@ -4991,7 +5430,42 @@ function renderSettings() {
     <div class="g2">
       <!-- Security -->
       <div class="card">
-        <div class="chead"><div class="ctitle">🛡 Безопасность и пароль</div></div>
+        <div class="chead">
+          <div class="ctitle">🛡 Вход на устройстве, биометрия и пароль</div>
+          <span class="bdg ${STATE.quickUnlockMode==='biometric'?'bdg-g':(STATE.quickUnlockMode==='instant'?'bdg-b':'')}">
+            ${STATE.quickUnlockMode==='biometric'?'👆 Биометрия':(STATE.quickUnlockMode==='instant'?'⚡ Без пароля':'🔒 Пароль')}
+          </span>
+        </div>
+
+        <div style="font-size:12px;font-weight:600;color:var(--mut);margin-bottom:6px">Способ входа на ЭТОМ устройстве (настраивается отдельно для ПК и телефона):</div>
+        <div class="amode-grid">
+          <button type="button" id="stModePass" class="amode-card ${STATE.quickUnlockMode==='password'?'active':''}">
+            <div class="amode-ico">🔒</div>
+            <div class="amode-txt">
+              <div class="amode-t">Только мастер-пароль</div>
+              <div class="amode-d">Ключ не сохраняется на устройстве — максимальная защита</div>
+            </div>
+          </button>
+          <button type="button" id="stModeBio" class="amode-card ${STATE.quickUnlockMode==='biometric'?'active':''}" ${!STATE.biometricAvail && STATE.quickUnlockMode!=='biometric' ? '' : ''}>
+            <div class="amode-ico">👆</div>
+            <div class="amode-txt">
+              <div class="amode-t">Отпечаток пальца / Face ID / Windows Hello</div>
+              <div class="amode-d">${STATE.biometricAvail ? 'Доступно на этом устройстве • быстрый вход по сканеру' : (isFileProto ? 'Откройте сайт по HTTPS (GitHub Pages), чтобы включить биометрию' : 'Нажмите для проверки датчика биометрии устройства')}</div>
+            </div>
+          </button>
+          <button type="button" id="stModeInst" class="amode-card ${STATE.quickUnlockMode==='instant'?'active':''}">
+            <div class="amode-ico">⚡</div>
+            <div class="amode-txt">
+              <div class="amode-t">Без пароля (автовход на этом устройстве)</div>
+              <div class="amode-d">Моментальное открытие базы без ввода пароля (только для личного устройства; в облаке файл остаётся зашифрованным)</div>
+            </div>
+          </button>
+        </div>
+        ${STATE.quickUnlockMode !== 'password' ? `
+          <label class="chk"><input type="checkbox" id="stQuickAuto" ${STATE.quickAutoPrompt?'checked':''}> ${STATE.quickUnlockMode==='biometric' ? 'Автоматически запрашивать отпечаток при открытии приложения' : 'Открывать базу сразу при запуске без экрана входа'}</label>
+        ` : ''}
+
+        <hr style="border:none;border-top:1px solid var(--brd);margin:10px 0">
         <div class="fld">
           <label>Автоблокировка при простое</label>
           <select id="stLockMins" class="inp">
@@ -5045,6 +5519,58 @@ function renderSettings() {
 
   if ($('stAddTable')) $('stAddTable').onclick = () => openAddTableModal();
   if ($('stManageTables')) $('stManageTables').onclick = () => openManageTablesModal();
+  if ($('stPickFolder')) $('stPickFolder').onclick = async () => {
+    const ok = await LocalFolderSync.pickFolder();
+    if (ok) { updateSyncBadge('synced', 'Папка ПК OK'); renderSettings(); }
+  };
+  if ($('stGrantDir')) $('stGrantDir').onclick = async () => {
+    const ok = await LocalFolderSync.requestAccess();
+    if (ok) { updateSyncBadge('synced', 'Папка ПК OK'); renderSettings(); }
+  };
+  if ($('stSyncDirNow')) $('stSyncDirNow').onclick = async () => {
+    const r = await LocalFolderSync.syncNow(STATE.envelope, { forceDaily: true, quiet: false });
+    if (r.ok) renderSettings();
+  };
+  if ($('stUnbindDir')) $('stUnbindDir').onclick = async () => {
+    if (!confirm('Отвязать папку автовыгрузки? Сами файлы в папке останутся нетронутыми.')) return;
+    await LocalFolderSync.disconnect();
+    toast('Папка автовыгрузки отвязана');
+    renderSettings();
+  };
+  if ($('stDirVault')) $('stDirVault').onchange = (e) => {
+    STATE.dirAutoVault = e.target.checked;
+    localStorage.setItem('fv_dir_auto_vault', STATE.dirAutoVault ? '1' : '0');
+  };
+  if ($('stDirExcel')) $('stDirExcel').onchange = (e) => {
+    STATE.dirAutoExcel = e.target.checked;
+    localStorage.setItem('fv_dir_auto_excel', STATE.dirAutoExcel ? '1' : '0');
+  };
+  if ($('stDirDaily')) $('stDirDaily').onchange = (e) => {
+    STATE.dirDailyCopy = e.target.checked;
+    localStorage.setItem('fv_dir_daily_copy', STATE.dirDailyCopy ? '1' : '0');
+  };
+
+  if ($('stModePass')) $('stModePass').onclick = async () => {
+    await DeviceAuth.disable();
+    toast('Включён стандартный вход по мастер-паролю');
+    renderSettings();
+  };
+  if ($('stModeBio')) $('stModeBio').onclick = async () => {
+    const ok = await DeviceAuth.enableBiometric();
+    if (ok) renderSettings();
+  };
+  if ($('stModeInst')) $('stModeInst').onclick = async () => {
+    if (STATE.quickUnlockMode !== 'instant') {
+      if (!confirm('Включить вход без пароля на ЭТОМ устройстве?\n\nЛюбой, кто получит доступ к разблокированному браузеру на этом устройстве, сможет открыть базу. В Dropbox база останется полностью зашифрованной.')) return;
+    }
+    const ok = await DeviceAuth.enableInstant();
+    if (ok) renderSettings();
+  };
+  if ($('stQuickAuto')) $('stQuickAuto').onchange = (e) => {
+    STATE.quickAutoPrompt = e.target.checked;
+    localStorage.setItem('fv_quick_auto', STATE.quickAutoPrompt ? '1' : '0');
+  };
+
   if ($('stBindFile')) $('stBindFile').onclick = async () => {
     const ok = await LocalFileSync.bindSaveFile();
     if (ok) { updateSyncBadge('synced', 'Файл ПК OK'); renderSettings(); }
@@ -5096,6 +5622,7 @@ function renderSettings() {
     STATE.cryptoKey = newKey;
     STATE.saltB64 = b64Enc(newSalt);
     await DropboxSync.persistRefreshEncrypted();
+    await DeviceAuth.refreshKeyAfterPasswordChange();
     await saveVault(true);
     $('stNewP1').value = ''; $('stNewP2').value = '';
     toast('Мастер-пароль успешно изменён!');
@@ -5207,6 +5734,20 @@ function updateLockoutUi() {
   }
 }
 
+async function updateQuickUnlockLockUi() {
+  const box = $('quickUnlockBox');
+  const bBio = $('btnQuickBiometric');
+  const bInst = $('btnQuickInstant');
+  if (!box || !bBio || !bInst) return;
+  const cfg = await DeviceAuth.syncState();
+  const showBio = !!(cfg && cfg.mode === 'biometric');
+  const showInst = !!(cfg && cfg.mode === 'instant');
+  bBio.classList.toggle('hidden', !showBio);
+  bInst.classList.toggle('hidden', !showInst);
+  box.classList.toggle('hidden', !(showBio || showInst));
+  return cfg;
+}
+
 function showLockScreen(mode) {
   $('appShell').classList.add('hidden');
   $('lockScreen').classList.remove('hidden');
@@ -5215,8 +5756,10 @@ function showLockScreen(mode) {
   $('modalHost').innerHTML = '';
   if (mode === 'unlock') {
     $('unlockPass').value = '';
-    setTimeout(() => $('unlockPass').focus(), 60);
     updateLockoutUi();
+    updateQuickUnlockLockUi().then(cfg => {
+      if (!cfg) setTimeout(() => $('unlockPass').focus(), 60);
+    });
   }
 }
 
@@ -5235,6 +5778,8 @@ async function enterApp() {
   $('lockScreen').classList.add('hidden');
   $('appShell').classList.remove('hidden');
   STATE.lastActivity = Date.now();
+  await DeviceAuth.syncState();
+  await LocalFolderSync.loadSavedHandle();
   await DropboxSync.loadRefreshEncrypted();
   STATE.rev = (await IDBStore.get('dbox_rev')) || null;
   STATE.dirty = !!(await IDBStore.get('vault_dirty'));
@@ -5242,6 +5787,8 @@ async function enterApp() {
     if (navigator.onLine === false) updateSyncBadge('dirty', 'Офлайн (автономно)');
     else if (STATE.dirty) { updateSyncBadge('dirty', 'Синхронизация...'); pushToDropbox(false); }
     else { updateSyncBadge('synced', 'Dropbox OK'); pullFromDropbox(true); }
+  } else if (STATE.backupDirHandle && STATE.backupDirPerm === 'granted') {
+    updateSyncBadge('synced', 'Папка ПК OK');
   } else if (STATE.localFileHandle) {
     updateSyncBadge('synced', 'Файл ПК OK');
   } else {
@@ -5366,6 +5913,9 @@ async function panicWipeDevice() {
   STATE.dboxToken = null;
   STATE.dboxRefresh = null;
   STATE.rev = null;
+  STATE.backupDirHandle = null;
+  STATE.backupDirPerm = 'none';
+  STATE.quickUnlockMode = 'password';
   showLockScreen('setup');
   toast('Локальные данные полностью удалены с устройства', 'warn');
 }
@@ -5431,10 +5981,32 @@ async function boot() {
     }
   }
 
-  showLockScreen(STATE.envelope ? 'unlock' : 'setup');
-
-  // Lock screen bindings
+  // Lock screen bindings (bound before auto-unlock attempts)
   $('btnUnlock').onclick = handleUnlock;
+  if ($('btnQuickBiometric')) $('btnQuickBiometric').onclick = () => DeviceAuth.unlockBiometric(false);
+  if ($('btnQuickInstant')) $('btnQuickInstant').onclick = () => DeviceAuth.unlockInstant(false);
+  if ($('btnGrantFolderPerm')) $('btnGrantFolderPerm').onclick = async () => {
+    const ok = await LocalFolderSync.requestAccess();
+    if (ok && STATE.tab === 'settings') renderSettings();
+  };
+  if ($('btnDismissFolderBanner')) $('btnDismissFolderBanner').onclick = () => {
+    sessionStorage.setItem('fv_hide_fbanner', '1');
+    LocalFolderSync.updatePermBanner();
+  };
+
+  let unlockedAutomatically = false;
+  if (STATE.envelope && sessionStorage.getItem('fv_manual_lock') !== '1') {
+    const cfg = await DeviceAuth.syncState();
+    if (cfg && cfg.mode === 'instant' && STATE.quickAutoPrompt) {
+      unlockedAutomatically = await DeviceAuth.unlockInstant(true);
+    }
+  }
+  if (!unlockedAutomatically) {
+    showLockScreen(STATE.envelope ? 'unlock' : 'setup');
+    if (STATE.envelope && sessionStorage.getItem('fv_manual_lock') !== '1' && STATE.quickUnlockMode === 'biometric' && STATE.quickAutoPrompt) {
+      setTimeout(() => { if (!STATE.db) DeviceAuth.unlockBiometric(true); }, 250);
+    }
+  }
   $('unlockPass').onkeydown = (e) => { if (e.key === 'Enter') handleUnlock(); };
   $('btnLockLoadFile').onclick = () => triggerFileImport('unlock');
   $('btnLockSyncDbox').onclick = promptDropboxOnLock;
@@ -5465,7 +6037,7 @@ async function boot() {
   });
   $('btnSettingsTop').onclick = () => switchTab('settings');
   if ($('fabAdd')) $('fabAdd').onclick = handleFabClick;
-  $('btnLockNow').onclick = () => { lockApp(); toast('База заблокирована'); };
+  $('btnLockNow').onclick = () => { sessionStorage.setItem('fv_manual_lock', '1'); lockApp(); toast('База заблокирована'); };
   $('btnPrivacy').onclick = () => {
     STATE.privacy = !STATE.privacy;
     document.body.classList.toggle('privacy-blur', STATE.privacy);
