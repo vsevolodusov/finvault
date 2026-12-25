@@ -1,4 +1,4 @@
-const CACHE_NAME = 'finvault-pwa-v13';
+const CACHE_NAME = 'finvault-pwa-v15';
 const ASSETS = ['./', './index.html', './manifest.json'];
 
 self.addEventListener('install', (e) => {
