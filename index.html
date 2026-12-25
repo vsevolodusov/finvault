@@ -461,7 +461,7 @@ tr.row-selected td:first-child{box-shadow:inset 3px 0 0 var(--pri)}
   <div class="lock-box">
     <div class="lock-top">
       <div class="lock-ico">₽</div>
-      <div><div style="font-size:20px;font-weight:800">FinVault</div><div style="font-size:12px;color:#94a3b8">Единая зашифрованная база • AES-256-GCM • v4.13</div></div>
+      <div><div style="font-size:20px;font-weight:800">FinVault</div><div style="font-size:12px;color:#94a3b8">Единая зашифрованная база • AES-256-GCM • v4.14</div></div>
     </div>
     <div id="unlockView" class="hidden">
       <div id="quickUnlockBox" class="hidden" style="margin-bottom:10px">
@@ -731,13 +731,42 @@ function safeEvalMath(input) {
   return { ok: true, value: round2(val), expr: s };
 }
 
-function bindCalcPreview(inputEl, hintEl) {
+function extractFormula(raw) {
+  const clean = String(raw == null ? '' : raw).trim().replace(/^=/, '').trim();
+  if (!clean) return '';
+  const compact = clean.replace(/\s+/g, '');
+  const body = compact.replace(/^[+-]/, '');
+  return /[+\-*/()]/.test(body) ? clean : '';
+}
+
+function appendFormulaExpr(prevFormula, prevVal, addVal, addExpr = '') {
+  const amt = round2(Number(addVal) || 0);
+  if (amt === 0) return prevFormula || '';
+  const base = (prevFormula && String(prevFormula).trim()) || (prevVal ? String(round2(prevVal)) : '');
+  const rawPart = String(addExpr || '').trim().replace(/^=/, '').trim();
+  const part = rawPart || String(Math.abs(amt));
+  if (!base) {
+    if (amt < 0) return rawPart ? `-(${rawPart})` : String(amt);
+    return extractFormula(part) ? part : '';
+  }
+  if (amt < 0) {
+    const negPart = rawPart && /[+\-*/()]/.test(rawPart.replace(/\s+/g, '').replace(/^[+-]/, '')) ? `(${rawPart})` : part;
+    return `${base}-${negPart}`;
+  }
+  return `${base}+${part}`;
+}
+
+function bindCalcPreview(inputEl, hintEl, unitSuffix = ' ₽') {
   const upd = () => {
     const raw = inputEl.value.trim();
     if (!raw) { hintEl.textContent = ''; return; }
     const r = safeEvalMath(raw);
-    if (r.ok) hintEl.textContent = '= ' + fmtRub(r.value);
-    else hintEl.textContent = 'Ошибка в выражении';
+    if (r.ok) {
+      if (unitSuffix === ' ₽') hintEl.textContent = '= ' + fmtRub(r.value);
+      else hintEl.textContent = '= ' + fmtNum(r.value) + (unitSuffix || '');
+    } else {
+      hintEl.textContent = 'Ошибка в выражении';
+    }
   };
   inputEl.addEventListener('input', upd);
   upd();
@@ -1489,11 +1518,11 @@ function buildExcelWorkbookXml() {
   };
 
   // Sheet 1: Budget summary
-  const bRows = [['Год','Месяц','Общий доход','Возвраты Стройрек','Возвраты магазины','Остаток прошл. мес.','Обязательные','Повседневные','Чистый итог','Баланс на конец мес.']];
+  const bRows = [['Год','Месяц','Общий доход','Возвраты Стройрек','Возвраты магазины','Остаток прошл. мес.','Обязательные','Повседневные','Покупки через фирму','Чистый итог','Баланс на конец мес.']];
   for (const yr of Object.keys(db.budget).sort()) {
     const months = computeBudgetYear(yr);
     months.forEach((m, idx) => {
-      bRows.push([Number(yr), MONTHS_RU[idx], m.incomeGeneral, m.returnsFirm, m.returnsShop, m.prevBalance, m.mandatoryTotal, m.expensesTotal, m.netMonth, m.endBalance]);
+      bRows.push([Number(yr), MONTHS_RU[idx], m.incomeGeneral, m.returnsFirm, m.returnsShop, m.prevBalance, m.mandatoryTotal, m.expensesTotal, m.firmOtherTotal || 0, m.netMonth, m.endBalance]);
     });
   }
   // Sheet 2: Incomes
@@ -1513,10 +1542,10 @@ function buildExcelWorkbookXml() {
     kRows.push([x.date, x.income || 0, x.expense || 0, x.desc, x.category || '', x.counterparty || '', x.formula || '', x.note || '']);
   }
   // Sheet 4: Firm
-  const fRows = [['Дата','Сумма','Агент','НДС','Ставка %','Тип','Компенсация НДС','Списан']];
+  const fRows = [['Дата','Сумма','Агент','НДС','Ставка %','Тип','Компенсация НДС','Списан','Формула']];
   for (const x of db.firmExpenses.items) {
     const vat = x.hasVat ? round2(x.amount * (x.vatRate || 20) / (100 + (x.vatRate || 20))) : 0;
-    fRows.push([x.date, x.amount, x.agent, x.hasVat ? 'да' : 'нет', x.vatRate || 20, x.type, vat, x.writtenOff ? 'да' : 'нет']);
+    fRows.push([x.date, x.amount, x.agent, x.hasVat ? 'да' : 'нет', x.vatRate || 20, x.type, vat, x.writtenOff ? 'да' : 'нет', x.formula || '']);
   }
   // Sheet 5: Car
   const cRows = [['Дата','Стоимость','Назначение','Объём, л','Примечание','Пробег, км']];
@@ -2151,9 +2180,12 @@ function computeBudgetYear(yr) {
     const netMonth = round2(totalInflow - mandatoryTotal - expensesTotal);
     const endBalance = round2(totalAvailable - mandatoryTotal - expensesTotal);
     rollingPrev = endBalance;
+    const firmOtherTotal = round2((effMand.firmAuto && effMand.firmAuto.other) || 0);
+    const firmOtherItems = (effMand.firmAuto && effMand.firmAuto.otherItems) || [];
     res.push({
       month: m, rec, prevBalance, incomeGeneral, returnsFirm, returnsShop,
       totalInflow, totalAvailable, mandatoryTotal, effectiveMandatory, firmAuto: effMand.firmAuto,
+      firmOtherTotal, firmOtherItems,
       expensesTotal, netExpenses, netMonth, endBalance
     });
   }
@@ -2307,11 +2339,16 @@ function renderBudget() {
   }).length;
   const firmCleanupBadgeCnt = firmExpMatchesYear.length + firmIncMonthsToClean;
 
+  const yearInflow = round2(yearData.reduce((a, x) => a + x.totalInflow, 0));
   const yearMand = round2(yearData.reduce((a, x) => a + x.mandatoryTotal, 0));
   const yearExpGross = round2(yearData.reduce((a, x) => a + x.expensesTotal, 0));
   const yearExpNet = round2(yearData.reduce((a, x) => a + x.netExpenses, 0));
+  const yearFirmOther = round2(yearData.reduce((a, x) => a + (x.firmOtherTotal || 0), 0));
+  const yearNetSum = round2(yearData.reduce((a, x) => a + x.netMonth, 0));
   const yearTotalSpent = round2(yearMand + yearExpNet);
+  const yearTotalSpentWithFirm = round2(yearTotalSpent + yearFirmOther);
   const yearEndBal = yearData[11].endBalance;
+  const curF = cur.rec.formulas || {};
 
   // Group everyday expenses by date so main Budget table shows daily totals
   const dayMap = new Map();
@@ -2364,7 +2401,7 @@ function renderBudget() {
       <div class="kpi">
         <div class="klbl">Повседневные траты</div>
         <div class="kval money">${fmtRub(cur.expensesTotal)}</div>
-        <div class="ksub">Чистые (минус возвраты): ${fmtRub(cur.netExpenses)}</div>
+        <div class="ksub">Чистые: ${fmtRub(cur.netExpenses)}${cur.firmOtherTotal > 0 ? ` • + фирма: ${fmtRub(cur.firmOtherTotal)}` : ''}</div>
       </div>
     </div>
 
@@ -2376,7 +2413,7 @@ function renderBudget() {
         </div>
         <table>
           <tr class="${incMismatch?'row-mismatch':''}">
-            <td class="${incMismatch?'neg b':''}">Общий доход${incMismatch ? ` <span class="bdg bdg-r" title="Расхождение с итогом месяца в таблице «Доходы»">≠ Доходы (${incDiff>0?'+':''}${fmtNum(incDiff)})</span>` : ''}</td>
+            <td class="${incMismatch?'neg b':''}">Общий доход${incMismatch ? ` <span class="bdg bdg-r" title="Расхождение с итогом месяца в таблице «Доходы»">≠ Доходы (${incDiff>0?'+':''}${fmtNum(incDiff)})</span>` : ''}${curF.incomeGeneral ? `<div class="mut" style="font-size:11px;font-weight:400">=${esc(curF.incomeGeneral)}</div>` : ''}</td>
             <td class="tr b money ${incMismatch?'neg':''}">${fmtRub(cur.incomeGeneral)}</td>
           </tr>
           <tr class="${incMismatch?'row-mismatch-sub':''}">
@@ -2387,7 +2424,7 @@ function renderBudget() {
             </td>
           </tr>
           <tr class="${kubMismatch?'row-mismatch':''}">
-            <td class="${kubMismatch?'neg b':''}">Возвраты Стройрек${kubMismatch ? ` <span class="bdg bdg-r" title="Расхождение с суммой «Авто / поездки» в Сейфе КУБ за этот месяц">≠ Сейф КУБ (${kubDiff>0?'+':''}${fmtNum(kubDiff)})</span>` : ''}</td>
+            <td class="${kubMismatch?'neg b':''}">Возвраты Стройрек${kubMismatch ? ` <span class="bdg bdg-r" title="Расхождение с суммой «Авто / поездки» в Сейфе КУБ за этот месяц">≠ Сейф КУБ (${kubDiff>0?'+':''}${fmtNum(kubDiff)})</span>` : ''}${curF.returnsFirm ? `<div class="mut" style="font-size:11px;font-weight:400">=${esc(curF.returnsFirm)}</div>` : ''}</td>
             <td class="tr money ${kubMismatch?'neg b':''}">${fmtRub(cur.returnsFirm)}</td>
           </tr>
           <tr class="${kubMismatch?'row-mismatch-sub':''}">
@@ -2397,9 +2434,13 @@ function renderBudget() {
               ${kubMismatch ? `<button id="bPullKub" class="btn btn-out btn-xs" style="margin-left:6px">Подставить</button>` : '<span class="bdg bdg-g" style="margin-left:5px">Совпадает</span>'}
             </td>
           </tr>
-          <tr><td>Возвраты магазины / покупки</td><td class="tr money">${fmtRub(cur.returnsShop)}</td></tr>
-          <tr><td>Остаток прошлого месяца ${cur.rec.prevBalanceOverride !== null ? '<span class="bdg">ручн.</span>' : '<span class="bdg bdg-b">авто</span>'}</td><td class="tr money ${cur.prevBalance>=0?'pos':'neg'}">${fmtRub(cur.prevBalance)}</td></tr>
+          <tr><td>Возвраты магазины / покупки${curF.returnsShop ? `<div class="mut" style="font-size:11px">=${esc(curF.returnsShop)}</div>` : ''}</td><td class="tr money">${fmtRub(cur.returnsShop)}</td></tr>
+          <tr><td>Остаток прошлого месяца ${cur.rec.prevBalanceOverride !== null ? '<span class="bdg">ручн.</span>' : '<span class="bdg bdg-b">авто</span>'}${cur.rec.prevBalanceOverride !== null && curF.prevBalanceOverride ? `<div class="mut" style="font-size:11px">=${esc(curF.prevBalanceOverride)}</div>` : ''}</td><td class="tr money ${cur.prevBalance>=0?'pos':'neg'}">${fmtRub(cur.prevBalance)}</td></tr>
           <tr style="border-top:2px solid var(--brd)"><td class="b">Итого доступно в месяце</td><td class="tr b money">${fmtRub(cur.totalAvailable)}</td></tr>
+          ${cur.firmOtherTotal > 0 ? `<tr style="background:var(--alt)" title="Разовые покупки со счёта фирмы (кроме Топлива и Аренды подвала, которые в Обязательных). Учтены в общих расходах, но не уменьшают личный остаток на руках.">
+            <td style="font-size:12.5px">🏢 Покупки со счёта фирмы <span class="bdg bdg-b" style="font-size:10px">⚡ из Фирмы</span></td>
+            <td class="tr money b" style="color:var(--pri)">${fmtRub(cur.firmOtherTotal)}</td>
+          </tr>` : ''}
         </table>
       </div>
 
@@ -2497,6 +2538,35 @@ function renderBudget() {
                 </td>
               </tr>`;
             }).join('') : '<tr class="tbl-empty-row"><td colspan="4" class="mut">Трат в этом месяце пока нет</td></tr>'}
+            ${cur.firmOtherItems.length ? `
+              <tr class="tbl-sum-row" style="border-top:2px solid var(--brd);background:var(--pris)">
+                <td class="c-date" style="white-space:nowrap">
+                  <span class="b" style="color:var(--pri)">🏢 Через фирму</span>
+                  <span class="bdg bdg-b" style="margin-left:5px">${cur.firmOtherItems.length} поз.</span>
+                </td>
+                <td class="c-main">
+                  <div style="display:flex;flex-wrap:wrap;gap:5px;align-items:center">
+                    <span class="bdg bdg-b">⚡ авто из «Через фирму»</span>
+                    <span class="mut" style="font-size:11.5px">оплачено со счёта фирмы (кроме топлива/подвала) • на остаток наличных не влияет</span>
+                  </div>
+                  <details class="bday-det">
+                    <summary>Состав покупок со счёта фирмы (${cur.firmOtherItems.length})</summary>
+                    <div class="bday-items">
+                      ${cur.firmOtherItems.slice().sort((a,b)=>(b.date||'').localeCompare(a.date||'')).map(fi => `
+                        <div class="bday-item">
+                          <span class="bday-item-l">
+                            <span class="mut">${esc(fi.date)}</span> — <b>${esc(fi.agent || 'Покупка')}</b>
+                            <span class="bdg" style="margin-left:4px">${esc(fi.type || 'счёт')}</span>
+                            ${fi.formula ? `<span class="mut" style="font-size:11px"> (=${esc(fi.formula)})</span>` : ''}
+                          </span>
+                          <span class="money b">${fmtRub(fi.amount)}</span>
+                        </div>`).join('')}
+                    </div>
+                  </details>
+                </td>
+                <td class="c-val tr b money" style="color:var(--pri)">${fmtRub(cur.firmOtherTotal)}</td>
+                <td class="c-acts tr"><button type="button" class="btn btn-xs btn-out" id="bGoFirm" title="Открыть «Через фирму»">🏢</button></td>
+              </tr>` : ''}
           </tbody>
         </table>
       </div>
@@ -2505,11 +2575,15 @@ function renderBudget() {
     <div class="card">
       <div class="chead">
         <div class="ctitle">Сводка за ${esc(STATE.budgetYear)} год</div>
-        <div class="mut" style="font-size:12px">Всего потрачено (чистые): <b class="money">${fmtRub(yearTotalSpent)}</b> • Средн./мес: <b class="money">${fmtRub(yearTotalSpent/12)}</b> • Остаток года: <b class="money ${yearEndBal>=0?'pos':'neg'}">${fmtRub(yearEndBal)}</b></div>
+        <div class="mut" style="font-size:12px">
+          Личные траты (чистые): <b class="money">${fmtRub(yearTotalSpent)}</b>
+          ${yearFirmOther > 0 ? ` • + Покупки фирмы: <b class="money" style="color:var(--pri)">${fmtRub(yearFirmOther)}</b> • Всего расходов: <b class="money">${fmtRub(yearTotalSpentWithFirm)}</b> (ср. <b class="money">${fmtRub(yearTotalSpentWithFirm/12)}</b>/мес)` : ` • Средн./мес: <b class="money">${fmtRub(yearTotalSpent/12)}</b>`}
+          • Остаток года: <b class="money ${yearEndBal>=0?'pos':'neg'}">${fmtRub(yearEndBal)}</b>
+        </div>
       </div>
       <div class="twrap">
         <table class="tbl-matrix">
-          <thead><tr><th>Месяц</th><th class="tr">Доход + возвр.</th><th class="tr">Обязательные</th><th class="tr">Повседневные</th><th class="tr" title="Приход месяца минус все расходы месяца (без учёта остатка прошлого месяца)">Доход − Расход</th><th class="tr" title="С учётом переходящего остатка прошлого месяца">Баланс на конец</th></tr></thead>
+          <thead><tr><th>Месяц</th><th class="tr">Доход + возвр.</th><th class="tr">Обязательные</th><th class="tr">Повседневные</th><th class="tr" title="Разовые покупки со счёта фирмы за месяц (кроме Топлива и Аренды подвала, которые уже в Обязательных). Учтены в общих расходах, не уменьшают личный баланс.">Покупки фирмы<span class="inc-src auto">⚡ из Фирмы</span></th><th class="tr" title="Приход месяца минус личные расходы месяца (без учёта остатка прошлого месяца)">Доход − Расход</th><th class="tr" title="С учётом переходящего остатка прошлого месяца">Баланс на конец</th></tr></thead>
           <tbody>
             ${yearData.map(x => {
               const mIncInfo = getBudgetLinkedIncomeInfo(STATE.budgetYear, x.month, x.rec);
@@ -2518,16 +2592,27 @@ function renderBudget() {
               const badI = Math.abs(x.incomeGeneral - mInc) > 1;
               const badK = Math.abs(x.returnsFirm - mKub) > 0.5;
               const warnTxt = [badI ? `Общий доход (${fmtNum(x.incomeGeneral)}) ≠ Доходы без покупок фирмы (${fmtNum(mInc)})` : '', badK ? `Возвраты Стройрек (${fmtNum(x.returnsFirm)}) ≠ Сейф КУБ Авто (${fmtNum(mKub)})` : ''].filter(Boolean).join('; ');
+              const firmTip = x.firmOtherItems.length ? x.firmOtherItems.map(fi => `${fi.date} ${fi.agent}: ${fmtNum(fi.amount)}`).join('; ') : '';
               return `
               <tr style="cursor:pointer;${x.month===STATE.budgetMonth?'background:var(--pris)':''}" data-jump-m="${x.month}">
                 <td class="b">${MONTHS_RU[x.month-1]}${(badI||badK)?`<span class="inc-dot" title="${esc(warnTxt)}"></span>`:''}</td>
                 <td class="tr money ${(badI||badK)?'neg b':''}" title="${esc(warnTxt)}">${fmtRub(x.totalInflow)}</td>
                 <td class="tr money">${fmtRub(x.mandatoryTotal)}</td>
                 <td class="tr money">${fmtRub(x.expensesTotal)}</td>
+                <td class="tr money" style="${x.firmOtherTotal?'color:var(--pri);font-weight:600':''}" title="${esc(firmTip)}">${x.firmOtherTotal ? fmtRub(x.firmOtherTotal) : '<span class="mut">—</span>'}</td>
                 <td class="tr money ${x.netMonth>=0?'pos':'neg'}">${x.netMonth>=0?'+':''}${fmtRub(x.netMonth)}</td>
                 <td class="tr b money ${x.endBalance>=0?'pos':'neg'}">${fmtRub(x.endBalance)}</td>
               </tr>`;
             }).join('')}
+            <tr style="border-top:2px solid var(--brd);background:var(--alt)">
+              <td class="b">Итого за ${esc(STATE.budgetYear)}</td>
+              <td class="tr b money">${fmtRub(yearInflow)}</td>
+              <td class="tr b money">${fmtRub(yearMand)}</td>
+              <td class="tr b money">${fmtRub(yearExpGross)}</td>
+              <td class="tr b money" style="color:var(--pri)">${fmtRub(yearFirmOther)}</td>
+              <td class="tr b money ${yearNetSum>=0?'pos':'neg'}">${yearNetSum>=0?'+':''}${fmtRub(yearNetSum)}</td>
+              <td class="tr b money ${yearEndBal>=0?'pos':'neg'}">${fmtRub(yearEndBal)}</td>
+            </tr>
           </tbody>
         </table>
       </div>
@@ -2555,11 +2640,24 @@ function renderBudget() {
     STATE.budgetMonth = Number(tr.dataset.jumpM); renderBudget(); window.scrollTo({ top: 0, behavior: 'smooth' });
   });
 
+  if ($('bGoFirm')) $('bGoFirm').onclick = () => {
+    STATE.firmYear = STATE.budgetYear;
+    STATE.firmMonth = String(STATE.budgetMonth);
+    switchTab('firm');
+  };
   if ($('bPullInc')) $('bPullInc').onclick = async () => {
-    cur.rec.incomeGeneral = linkedInc; await saveVault(); renderBudget(); toast('Доход подтянут из таблицы «Доходы»');
+    cur.rec.incomeGeneral = linkedInc;
+    if (cur.rec.formulas) delete cur.rec.formulas.incomeGeneral;
+    await saveVault(); renderBudget(); toast('Доход подтянут из таблицы «Доходы»');
   };
   if ($('bPullKub')) $('bPullKub').onclick = async () => {
-    cur.rec.returnsFirm = linkedKubAuto; await saveVault(); renderBudget(); toast('Возвраты Стройрек обновлены из Сейфа КУБ');
+    cur.rec.returnsFirm = linkedKubAuto;
+    const pref = `${STATE.budgetYear}-${String(STATE.budgetMonth).padStart(2,'0')}`;
+    const kubAutoItems = (STATE.db.kubSafe || []).filter(x => (x.date || '').startsWith(pref) && x.expense > 0 && x.category === 'Авто / поездки');
+    if (!cur.rec.formulas) cur.rec.formulas = {};
+    if (kubAutoItems.length > 1) cur.rec.formulas.returnsFirm = kubAutoItems.map(x => String(round2(x.expense))).join('+');
+    else delete cur.rec.formulas.returnsFirm;
+    await saveVault(); renderBudget(); toast('Возвраты Стройрек обновлены из Сейфа КУБ');
   };
   if ($('bCleanFirm')) $('bCleanFirm').onclick = () => openBudgetFirmCleanupModal(STATE.budgetYear);
   if ($('bCopyMand')) $('bCopyMand').onclick = async () => {
@@ -2567,7 +2665,7 @@ function renderBudget() {
       .filter(x => !(isMandatoryFuel(x) || isMandatoryBasement(x)));
     if (!prev.length) { toast('В прошлом месяце нет ручных обязательных платежей (Топливо и Аренда подвала подтягиваются автоматически)', 'warn'); return; }
     const kept = (cur.rec.mandatory || []).filter(x => isMandatoryFuel(x) || isMandatoryBasement(x));
-    cur.rec.mandatory = [...prev.map(x => ({ id: genId('mnd'), name: x.name, amount: x.amount, formula: '' })), ...kept];
+    cur.rec.mandatory = [...prev.map(x => ({ id: genId('mnd'), name: x.name, amount: x.amount, formula: x.formula || '' })), ...kept];
     delete cur.rec.skipAutoFuel;
     delete cur.rec.skipAutoBasement;
     await saveVault(); renderBudget(); toast('Обязательные расходы скопированы (Топливо и подвал подтянутся из Фирмы)');
@@ -2624,30 +2722,40 @@ function renderBudget() {
 
 function openBudgetIncomeModal(cur) {
   const hasOvr = cur.rec.prevBalanceOverride !== null && cur.rec.prevBalanceOverride !== undefined;
+  const fMap = cur.rec.formulas || {};
   openModal(`Доходы и возвраты — ${MONTHS_RU[cur.month-1]} ${STATE.budgetYear}`, `
-    <div class="fld"><label>Общий доход (можно формулой, напр. 310390+15227)</label><input id="biGen" class="inp" value="${esc(cur.rec.incomeGeneral)}"><div id="biGenH" class="chint"></div></div>
-    <div class="fld"><label>Возвраты Стройрек</label><input id="biFirm" class="inp" value="${esc(cur.rec.returnsFirm)}"><div id="biFirmH" class="chint"></div></div>
-    <div class="fld"><label>Возвраты магазины / покупки</label><input id="biShop" class="inp" value="${esc(cur.rec.returnsShop)}"><div id="biShopH" class="chint"></div></div>
+    <div class="fld"><label>Общий доход (сохраняет все слагаемые, напр. 310390+15227)</label><input id="biGen" class="inp" value="${esc(fMap.incomeGeneral || cur.rec.incomeGeneral)}"><div id="biGenH" class="chint"></div></div>
+    <div class="fld"><label>Возвраты Стройрек (поддерживает формулы)</label><input id="biFirm" class="inp" value="${esc(fMap.returnsFirm || cur.rec.returnsFirm)}"><div id="biFirmH" class="chint"></div></div>
+    <div class="fld"><label>Возвраты магазины / покупки (поддерживает формулы)</label><input id="biShop" class="inp" value="${esc(fMap.returnsShop || cur.rec.returnsShop)}"><div id="biShopH" class="chint"></div></div>
     <label class="chk"><input type="checkbox" id="biUseOvr" ${hasOvr?'checked':''}> Задать «Остаток прошлого месяца» вручную (иначе автоперенос)</label>
-    <div class="fld ${hasOvr?'':'hidden'}" id="biOvrWrap"><label>Остаток прошлого месяца</label><input id="biOvr" class="inp" value="${esc(hasOvr ? cur.rec.prevBalanceOverride : cur.prevBalance)}"></div>
+    <div class="fld ${hasOvr?'':'hidden'}" id="biOvrWrap"><label>Остаток прошлого месяца (поддерживает формулы)</label><input id="biOvr" class="inp" value="${esc(hasOvr ? (fMap.prevBalanceOverride || cur.rec.prevBalanceOverride) : cur.prevBalance)}"><div id="biOvrH" class="chint"></div></div>
     <div class="mfoot"><button id="biSave" class="btn btn-pri">Сохранить</button></div>
   `, (close) => {
     bindCalcPreview($('biGen'), $('biGenH'));
     bindCalcPreview($('biFirm'), $('biFirmH'));
     bindCalcPreview($('biShop'), $('biShopH'));
+    bindCalcPreview($('biOvr'), $('biOvrH'));
     $('biUseOvr').onchange = (e) => $('biOvrWrap').classList.toggle('hidden', !e.target.checked);
     $('biSave').onclick = async () => {
       const g = safeEvalMath($('biGen').value), f = safeEvalMath($('biFirm').value), s = safeEvalMath($('biShop').value);
       if (!g.ok || !f.ok || !s.ok) { toast('Проверьте формулы', 'err'); return; }
-      cur.rec.incomeGeneral = g.value;
-      cur.rec.returnsFirm = f.value;
-      cur.rec.returnsShop = s.value;
+      if (!cur.rec.formulas) cur.rec.formulas = {};
+      const setF = (key, rawVal) => {
+        const expr = extractFormula(rawVal);
+        if (expr) cur.rec.formulas[key] = expr;
+        else delete cur.rec.formulas[key];
+      };
+      cur.rec.incomeGeneral = g.value; setF('incomeGeneral', $('biGen').value);
+      cur.rec.returnsFirm = f.value; setF('returnsFirm', $('biFirm').value);
+      cur.rec.returnsShop = s.value; setF('returnsShop', $('biShop').value);
       if ($('biUseOvr').checked) {
         const o = safeEvalMath($('biOvr').value);
         if (!o.ok) { toast('Неверный остаток', 'err'); return; }
         cur.rec.prevBalanceOverride = o.value;
+        setF('prevBalanceOverride', $('biOvr').value);
       } else {
         cur.rec.prevBalanceOverride = null;
+        delete cur.rec.formulas.prevBalanceOverride;
       }
       await saveVault(); close(); renderBudget(); toast('Сохранено');
     };
@@ -2778,8 +2886,7 @@ function openMandatoryModal(cur, item, effItem = null) {
       const name = $('bmName').value.trim();
       const r = safeEvalMath($('bmAmt').value);
       if (!name || !r.ok) { toast('Заполните название и корректную сумму', 'err'); return; }
-      const raw = $('bmAmt').value.trim().replace(/^=/,'');
-      const formula = /[+\-*/()]/.test(raw) ? raw : '';
+      const formula = extractFormula($('bmAmt').value);
       if (item) {
         item.name = name; item.amount = r.value; item.formula = formula;
         if (isAuto || (isFuelOrBas && autoSum > 0 && Math.abs(r.value - autoSum) > 0.01)) {
@@ -2824,30 +2931,48 @@ function shiftIsoDate(dateStr, deltaDays) {
   return d.toISOString().slice(0, 10);
 }
 
-function applyDailyIncomeDelta(dateStr, target, delta, syncBudgetGeneral) {
+function applyDailyIncomeDelta(dateStr, target, delta, syncBudgetGeneral, addExpr = '') {
   if (!dateStr || !delta) return;
   const { yStr, mNum, bucket } = getBudgetExpensesBucket(dateStr);
+  const updateBucketFormula = (key, prevVal) => {
+    if (!bucket.formulas) bucket.formulas = {};
+    const nextF = appendFormulaExpr(bucket.formulas[key], prevVal, delta, delta > 0 ? addExpr : '');
+    if (nextF) bucket.formulas[key] = nextF;
+    else delete bucket.formulas[key];
+  };
   if (target.startsWith('inc:')) {
     const colKey = target.slice(4);
     const yObj = ensureIncomeYearObj(yStr);
     const mRow = yObj.months.find(x => x.month === mNum);
     if (mRow) {
       if (!mRow.values) mRow.values = {};
+      if (!mRow.formulas) mRow.formulas = {};
       if (colKey === 'vat_comp') {
         const baseVat = getIncomeMonthVat(yStr, mNum);
         mRow.values.vat_comp = round2(baseVat + delta);
         mRow.vatManual = true;
+        const nextF = appendFormulaExpr(mRow.formulas.vat_comp, baseVat, delta, delta > 0 ? addExpr : '');
+        if (nextF) mRow.formulas.vat_comp = nextF;
       } else {
-        mRow.values[colKey] = round2((Number(mRow.values[colKey]) || 0) + delta);
+        const prev = Number(mRow.values[colKey]) || 0;
+        mRow.values[colKey] = round2(prev + delta);
+        const nextF = appendFormulaExpr(mRow.formulas[colKey], prev, delta, delta > 0 ? addExpr : '');
+        if (nextF) mRow.formulas[colKey] = nextF;
       }
     }
     if (syncBudgetGeneral && colKey !== 'vat_comp' && colKey !== 'firm_buy') {
-      bucket.incomeGeneral = round2((Number(bucket.incomeGeneral) || 0) + delta);
+      const prevG = Number(bucket.incomeGeneral) || 0;
+      bucket.incomeGeneral = round2(prevG + delta);
+      updateBucketFormula('incomeGeneral', prevG);
     }
   } else if (target === 'ret:firm') {
-    bucket.returnsFirm = round2((Number(bucket.returnsFirm) || 0) + delta);
+    const prevF = Number(bucket.returnsFirm) || 0;
+    bucket.returnsFirm = round2(prevF + delta);
+    updateBucketFormula('returnsFirm', prevF);
   } else if (target === 'ret:shop') {
-    bucket.returnsShop = round2((Number(bucket.returnsShop) || 0) + delta);
+    const prevS = Number(bucket.returnsShop) || 0;
+    bucket.returnsShop = round2(prevS + delta);
+    updateBucketFormula('returnsShop', prevS);
   }
 }
 
@@ -3122,14 +3247,13 @@ function openDayEntryModal(initialDate) {
         if (!raw) { toast(`Укажите сумму расхода в строке #${i + 1}`, 'err'); return false; }
         const r = safeEvalMath(raw);
         if (!r.ok || r.value === 0) { toast(`Некорректная сумма расхода в строке #${i + 1}`, 'err'); return false; }
-        const cleanRaw = raw.replace(/^=/, '');
         prepExp.push({
           id: row.id || genId('exp'),
           date: dt,
           amount: r.value,
           desc,
           category: row.category || 'Повседневные',
-          formula: /[+\-*/()]/.test(cleanRaw) ? cleanRaw : '',
+          formula: extractFormula(raw),
           toFirm: !!row.toFirm,
           toCar: !!row.toCar,
           firmId: row.firmId || null,
@@ -3147,14 +3271,13 @@ function openDayEntryModal(initialDate) {
         if (!raw) { toast(`Укажите сумму дохода в строке #${i + 1}`, 'err'); return false; }
         const r = safeEvalMath(raw);
         if (!r.ok || r.value === 0) { toast(`Некорректная сумма дохода в строке #${i + 1}`, 'err'); return false; }
-        const cleanRaw = raw.replace(/^=/, '');
         prepInc.push({
           id: row.id || genId('dinc'),
           date: dt,
           amount: r.value,
           target: row.target || 'inc:other',
           desc,
-          formula: /[+\-*/()]/.test(cleanRaw) ? cleanRaw : ''
+          formula: extractFormula(raw)
         });
       }
 
@@ -3168,12 +3291,12 @@ function openDayEntryModal(initialDate) {
       for (const p of prepExp) {
         if (p.toFirm) {
           let fItem = p.firmId ? STATE.db.firmExpenses.items.find(x => x.id === p.firmId) : null;
-          if (fItem) { fItem.date = dt; fItem.amount = p.amount; fItem.agent = p.desc || p.category; }
+          if (fItem) { fItem.date = dt; fItem.amount = p.amount; fItem.agent = p.desc || p.category; fItem.formula = p.formula; }
           else {
             p.firmId = genId('frm');
             STATE.db.firmExpenses.items.unshift({
               id: p.firmId, date: dt, amount: p.amount, agent: p.desc || p.category,
-              hasVat: true, vatRate, type: 'счёт', writtenOff: false
+              hasVat: true, vatRate, type: 'счёт', writtenOff: false, formula: p.formula
             });
           }
           keptFirmIds.add(p.firmId);
@@ -3218,7 +3341,13 @@ function openDayEntryModal(initialDate) {
       const allTargets = new Set([...Object.keys(oldSums), ...Object.keys(newSums)]);
       for (const tgt of allTargets) {
         const delta = round2((newSums[tgt] || 0) - (oldSums[tgt] || 0));
-        if (delta !== 0) applyDailyIncomeDelta(dt, tgt, delta, syncBudgetInc);
+        if (delta !== 0) {
+          const newForTgt = prepInc.filter(x => x.target === tgt);
+          const addExpr = (!oldSums[tgt] && newForTgt.length)
+            ? newForTgt.map(x => x.formula || String(x.amount)).join('+')
+            : '';
+          applyDailyIncomeDelta(dt, tgt, delta, syncBudgetInc, addExpr);
+        }
       }
       STATE.db.dailyIncomes = (STATE.db.dailyIncomes || []).filter(x => x.date !== dt);
       STATE.db.dailyIncomes.push(...prepInc);
@@ -3971,8 +4100,8 @@ function renderIncomes() {
           mRow.values.vat_comp = r.value;
           mRow.vatManual = true;
           if (!mRow.formulas) mRow.formulas = {};
-          const clean = raw.replace(/^=/,'');
-          if (/[+\-*/()]/.test(clean)) mRow.formulas.vat_comp = clean;
+          const fExpr = extractFormula(raw);
+          if (fExpr) mRow.formulas.vat_comp = fExpr;
           else delete mRow.formulas.vat_comp;
           await saveVault(); close(); renderIncomes(); toast('Сохранено вручную');
         };
@@ -4054,8 +4183,8 @@ function renderIncomes() {
         if (!mRow.values) mRow.values = {};
         mRow.values[key] = r.value;
         if (!mRow.formulas) mRow.formulas = {};
-        const clean = raw.replace(/^=/,'');
-        if (/[+\-*/()]/.test(clean)) mRow.formulas[key] = clean;
+        const fExpr = extractFormula(raw);
+        if (fExpr) mRow.formulas[key] = fExpr;
         else delete mRow.formulas[key];
         await saveVault(); close(); renderIncomes(); toast('Обновлено');
       };
@@ -4183,17 +4312,21 @@ function removeFromIncomeCell(dateStr, colKey, amount, removeFormulaStr = '') {
   return { changed: prev !== next, prev, next, colLabel: info.colLabel, yStr: info.yStr, mNum: info.mNum };
 }
 
-function addToBudgetFirmReturn(dateStr, amount) {
+function addToBudgetFirmReturn(dateStr, amount, addFormulaStr = '') {
   if (!dateStr || !amount) return;
   const [yStr, mStr] = dateStr.split('-');
   const mNum = Number(mStr);
   if (!yStr || !mNum || mNum < 1 || mNum > 12) return;
   const bYr = ensureBudgetYear(yStr);
   const rec = bYr[String(mNum)];
-  rec.returnsFirm = round2((rec.returnsFirm || 0) + amount);
+  const prev = Number(rec.returnsFirm) || 0;
+  rec.returnsFirm = round2(prev + amount);
+  if (!rec.formulas) rec.formulas = {};
+  const nextF = appendFormulaExpr(rec.formulas.returnsFirm, prev, amount, addFormulaStr);
+  if (nextF) rec.formulas.returnsFirm = nextF;
 }
 
-function removeFromBudgetFirmReturn(dateStr, amount) {
+function removeFromBudgetFirmReturn(dateStr, amount, removeFormulaStr = '') {
   const amt = round2(Number(amount) || 0);
   if (!dateStr || amt <= 0) return { changed: false };
   const info = getBudgetReturnInfo(dateStr);
@@ -4203,6 +4336,37 @@ function removeFromBudgetFirmReturn(dateStr, amount) {
   if (prev >= 0 && next < 0) next = 0;
   if (Math.abs(next) < 0.005) next = 0;
   info.rec.returnsFirm = next;
+  if (info.rec.formulas && info.rec.formulas.returnsFirm) {
+    if (next === 0) delete info.rec.formulas.returnsFirm;
+    else {
+      const terms = splitTopLevelPlusTerms(info.rec.formulas.returnsFirm);
+      let updated = null;
+      if (terms && terms.length) {
+        const cleanRem = String(removeFormulaStr || '').replace(/\s+/g, '');
+        const cleanAmt = String(amt);
+        let idx = -1;
+        for (let i = terms.length - 1; i >= 0; i--) {
+          if ((cleanRem && terms[i] === cleanRem) || terms[i] === cleanAmt) { idx = i; break; }
+        }
+        if (idx === -1) {
+          for (let i = terms.length - 1; i >= 0; i--) {
+            const ev = safeEvalMath(terms[i]);
+            if (ev.ok && Math.abs(ev.value - amt) < 0.01) { idx = i; break; }
+          }
+        }
+        if (idx !== -1) {
+          terms.splice(idx, 1);
+          const joined = terms.join('+');
+          if (joined && extractFormula(joined)) {
+            const evAll = safeEvalMath(joined);
+            if (evAll.ok && Math.abs(evAll.value - next) < 0.01) updated = joined;
+          }
+        }
+      }
+      if (updated) info.rec.formulas.returnsFirm = updated;
+      else delete info.rec.formulas.returnsFirm;
+    }
+  }
   return { changed: prev !== next, prev, next, yStr: info.yStr, mNum: info.mNum };
 }
 
@@ -4833,8 +4997,7 @@ function openKubModal(item) {
       const dt = $('kmDate').value || todayIso();
       const dir = $('kmDir').value;
       const cat = $('kmCat').value;
-      const raw = $('kmAmt').value.trim().replace(/^=/,'');
-      const formula = /[+\-*/()]/.test(raw) ? raw : '';
+      const formula = extractFormula($('kmAmt').value);
       const newIncCol = (dir === 'expense') ? getKubDefaultIncomeCol(cat) : null;
       const isBudCat = (dir === 'expense' && (cat === 'Авто / поездки' || cat === 'Расходы / прочее' || cat === 'Командировка'));
 
@@ -4857,7 +5020,7 @@ function openKubModal(item) {
         if ($('kmEditInc') && !$('kmEditIncWrap').classList.contains('hidden') && $('kmEditInc').checked) {
           if (oldIncLink) removeFromIncomeCell(oldIncLink.date, oldIncLink.col, oldIncLink.amount, oldFormula);
           if (newIncCol) {
-            addToIncomeCell(dt, newIncCol, r.value);
+            addToIncomeCell(dt, newIncCol, r.value, formula || String(r.value));
             item.linkedIncomeCol = newIncCol;
             item.linkedIncomeAmt = r.value;
             item.linkedIncomeDate = dt;
@@ -4882,7 +5045,7 @@ function openKubModal(item) {
         }
       } else {
         if ($('kmLinkInc') && !$('kmLinkIncWrap').classList.contains('hidden') && $('kmLinkInc').checked && newIncCol) {
-          addToIncomeCell(dt, newIncCol, r.value);
+          addToIncomeCell(dt, newIncCol, r.value, formula || String(r.value));
           obj.linkedIncomeCol = newIncCol;
           obj.linkedIncomeAmt = r.value;
           obj.linkedIncomeDate = dt;
@@ -4941,7 +5104,7 @@ async function copyTextToClipboard(text) {
 function buildFirmClipboardTsv(rows) {
   const numExcel = (v) => (Number(v) || 0).toFixed(2).replace('.', ',');
   const cleanCell = (v) => String(v == null ? '' : v).replace(/[\t\r\n]+/g, ' ').trim();
-  const header = ['Дата', 'Агент / Назначение', 'Тип', 'Сумма', 'НДС', 'Компенс. НДС', 'Списан'].join('\t');
+  const header = ['Дата', 'Агент / Назначение', 'Тип', 'Сумма', 'НДС', 'Компенс. НДС', 'Списан', 'Формула'].join('\t');
   const body = rows.map(x => [
     cleanCell(x.date),
     cleanCell(x.agent),
@@ -4949,11 +5112,12 @@ function buildFirmClipboardTsv(rows) {
     numExcel(x.amount),
     x.hasVat ? ((x.vatRate || 20) + '%') : 'нет',
     numExcel(calcFirmVat(x)),
-    x.writtenOff ? 'да' : 'нет'
+    x.writtenOff ? 'да' : 'нет',
+    cleanCell(x.formula)
   ].join('\t'));
   const sumAmt = round2(rows.reduce((a, x) => a + (Number(x.amount) || 0), 0));
   const sumVat = round2(rows.reduce((a, x) => a + calcFirmVat(x), 0));
-  const totalRow = [`ИТОГО (${rows.length})`, '', '', numExcel(sumAmt), '', numExcel(sumVat), ''].join('\t');
+  const totalRow = [`ИТОГО (${rows.length})`, '', '', numExcel(sumAmt), '', numExcel(sumVat), '', ''].join('\t');
   return [header, ...body, totalRow].join('\n');
 }
 
@@ -5004,6 +5168,8 @@ function renderFirm(opts = {}) {
   const someFilteredSelected = selInFilteredCount > 0 && selInFilteredCount < filtered.length;
 
   const c = STATE.db.firmExpenses.calculator || { D1:0,D2:0,D3:0,D4:0,R1:0,R2:0,R3:0,RU_NDS:0,RU:0,RK_NDS:0,RK:0,ZP1:0,ZP2:0,NDS:0.2,K1:1,K2:0.94 };
+  const cf = STATE.db.firmExpenses.calculatorFormulas || {};
+  const fcVal = (k) => esc(cf[k] || c[k]);
 
   $('mainView').innerHTML = `
     <div class="phead">
@@ -5047,21 +5213,21 @@ function renderFirm(opts = {}) {
       </summary>
       <div style="margin-top:12px" id="firmCalcBox">
         <div class="g3">
-          <div class="fld"><label>Д1 (с НДС)</label><input class="inp fci" data-ck="D1" value="${c.D1}"></div>
-          <div class="fld"><label>Д2</label><input class="inp fci" data-ck="D2" value="${c.D2}"></div>
-          <div class="fld"><label>Д3 (×К2)</label><input class="inp fci" data-ck="D3" value="${c.D3}"></div>
-          <div class="fld"><label>Д4</label><input class="inp fci" data-ck="D4" value="${c.D4}"></div>
-          <div class="fld"><label>Р1 (с НДС)</label><input class="inp fci" data-ck="R1" value="${c.R1}"></div>
-          <div class="fld"><label>Р2</label><input class="inp fci" data-ck="R2" value="${c.R2}"></div>
-          <div class="fld"><label>Р3</label><input class="inp fci" data-ck="R3" value="${c.R3}"></div>
-          <div class="fld"><label>РУ_НДС (личные с НДС)</label><input class="inp fci" data-ck="RU_NDS" value="${c.RU_NDS}"></div>
-          <div class="fld"><label>РУ (личные без НДС)</label><input class="inp fci" data-ck="RU" value="${c.RU}"></div>
-          <div class="fld"><label>РК_НДС</label><input class="inp fci" data-ck="RK_NDS" value="${c.RK_NDS}"></div>
-          <div class="fld"><label>РК</label><input class="inp fci" data-ck="RK" value="${c.RK}"></div>
-          <div class="fld"><label>ЗП1 / ЗП2</label><div style="display:flex;gap:6px"><input class="inp fci" data-ck="ZP1" value="${c.ZP1}" style="width:50%"><input class="inp fci" data-ck="ZP2" value="${c.ZP2}" style="width:50%"></div></div>
-          <div class="fld"><label>НДС (доля, напр. 0.2)</label><input class="inp fci" data-ck="NDS" value="${c.NDS}"></div>
-          <div class="fld"><label>К1</label><input class="inp fci" data-ck="K1" value="${c.K1}"></div>
-          <div class="fld"><label>К2</label><input class="inp fci" data-ck="K2" value="${c.K2}"></div>
+          <div class="fld"><label>Д1 (с НДС)</label><input class="inp fci" data-ck="D1" value="${fcVal('D1')}"></div>
+          <div class="fld"><label>Д2</label><input class="inp fci" data-ck="D2" value="${fcVal('D2')}"></div>
+          <div class="fld"><label>Д3 (×К2)</label><input class="inp fci" data-ck="D3" value="${fcVal('D3')}"></div>
+          <div class="fld"><label>Д4</label><input class="inp fci" data-ck="D4" value="${fcVal('D4')}"></div>
+          <div class="fld"><label>Р1 (с НДС)</label><input class="inp fci" data-ck="R1" value="${fcVal('R1')}"></div>
+          <div class="fld"><label>Р2</label><input class="inp fci" data-ck="R2" value="${fcVal('R2')}"></div>
+          <div class="fld"><label>Р3</label><input class="inp fci" data-ck="R3" value="${fcVal('R3')}"></div>
+          <div class="fld"><label>РУ_НДС (личные с НДС)</label><input class="inp fci" data-ck="RU_NDS" value="${fcVal('RU_NDS')}"></div>
+          <div class="fld"><label>РУ (личные без НДС)</label><input class="inp fci" data-ck="RU" value="${fcVal('RU')}"></div>
+          <div class="fld"><label>РК_НДС</label><input class="inp fci" data-ck="RK_NDS" value="${fcVal('RK_NDS')}"></div>
+          <div class="fld"><label>РК</label><input class="inp fci" data-ck="RK" value="${fcVal('RK')}"></div>
+          <div class="fld"><label>ЗП1 / ЗП2</label><div style="display:flex;gap:6px"><input class="inp fci" data-ck="ZP1" value="${fcVal('ZP1')}" style="width:50%"><input class="inp fci" data-ck="ZP2" value="${fcVal('ZP2')}" style="width:50%"></div></div>
+          <div class="fld"><label>НДС (доля, напр. 0.2)</label><input class="inp fci" data-ck="NDS" value="${fcVal('NDS')}"></div>
+          <div class="fld"><label>К1</label><input class="inp fci" data-ck="K1" value="${fcVal('K1')}"></div>
+          <div class="fld"><label>К2</label><input class="inp fci" data-ck="K2" value="${fcVal('K2')}"></div>
         </div>
         <div class="kpis" style="margin-top:8px;margin-bottom:8px" id="firmCalcOut"></div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
@@ -5173,7 +5339,7 @@ function renderFirm(opts = {}) {
                   </label>
                 </td>
                 <td data-lbl="Дата" style="white-space:nowrap">${esc(x.date)}</td>
-                <td class="c-main b">${esc(x.agent)}</td>
+                <td class="c-main"><div class="b">${esc(x.agent)}</div>${x.formula ? `<div class="mut" style="font-size:11px">=${esc(x.formula)}</div>` : ''}</td>
                 <td data-lbl="Тип"><span class="bdg">${esc(x.type)}</span></td>
                 <td class="c-val tr money b" data-lbl="Сумма">${fmtNum(x.amount)}</td>
                 <td data-lbl="НДС" class="tr">${x.hasVat ? `<span class="bdg bdg-g">${x.vatRate||20}%</span>` : '<span class="bdg">нет</span>'}</td>
@@ -5260,7 +5426,13 @@ function renderFirm(opts = {}) {
   $('fcFillOpen').onclick = () => fillCalcWithRows(openItems, 'несписанные');
   $('fcSave').onclick = async () => {
     STATE.db.firmExpenses.calculator = updateCalcUi();
-    await saveVault(); toast('Параметры калькулятора сохранены');
+    const fMap = {};
+    document.querySelectorAll('.fci').forEach(inp => {
+      const expr = extractFormula(inp.value);
+      if (expr) fMap[inp.dataset.ck] = expr;
+    });
+    STATE.db.firmExpenses.calculatorFormulas = fMap;
+    await saveVault(); toast('Параметры и формулы калькулятора сохранены');
   };
 
   bindCardModeToggles(() => renderFirm());
@@ -5391,13 +5563,14 @@ function openFirmDuplicateModal(rows) {
           id: genId('frm'),
           date: dt,
           amount: Number(src.amount) || 0,
+          formula: src.formula || '',
           agent: src.agent || '',
           hasVat: !!src.hasVat,
           vatRate: Number(src.vatRate) || 20,
           type: src.type || 'счёт',
           writtenOff: resetOff ? false : !!src.writtenOff
         };
-        if (toInc && copyObj.amount) addToIncomeCell(dt, 'firm_buy', copyObj.amount);
+        if (toInc && copyObj.amount) addToIncomeCell(dt, 'firm_buy', copyObj.amount, copyObj.formula || String(copyObj.amount));
         return copyObj;
       });
       STATE.db.firmExpenses.items.unshift(...copies);
@@ -5431,7 +5604,7 @@ function openFirmModal(item, copyFrom = null) {
         </select>
       </div>
     </div>
-    <div class="fld"><label>Сумма (поддерживает формулы)</label><input id="fmAmt" class="inp" value="${esc(src ? src.amount : '')}" placeholder="12500"><div id="fmHint" class="chint"></div></div>
+    <div class="fld"><label>Сумма (сохраняет все слагаемые, напр. 4250+1200)</label><input id="fmAmt" class="inp" value="${esc(src ? (src.formula || src.amount) : '')}" placeholder="12500"><div id="fmHint" class="chint"></div></div>
     <div class="fld">
       <label>Агент / товар</label>
       <input id="fmAgent" class="inp" value="${esc(src ? src.agent : '')}" placeholder="топливо, аренда подвала, телефон...">
@@ -5467,10 +5640,12 @@ function openFirmModal(item, copyFrom = null) {
       if (!r.ok || r.value < 0) { toast('Укажите корректную сумму', 'err'); return; }
       const dt = $('fmDate').value || todayIso();
       const agent = $('fmAgent').value.trim();
+      const formula = extractFormula($('fmAmt').value);
       const obj = {
         id: item ? item.id : genId('frm'),
         date: dt,
         amount: r.value,
+        formula,
         agent,
         hasVat: $('fmVat').checked,
         vatRate: Number($('fmRate').value) || 20,
@@ -5480,11 +5655,11 @@ function openFirmModal(item, copyFrom = null) {
       if (item) Object.assign(item, obj);
       else {
         STATE.db.firmExpenses.items.unshift(obj);
-        if ($('fmToInc').checked) addToIncomeCell(dt, 'firm_buy', r.value);
+        if ($('fmToInc').checked) addToIncomeCell(dt, 'firm_buy', r.value, formula || String(r.value));
         if ($('fmToCar').checked) {
           STATE.db.carExpenses.unshift({
             id: genId('car'), date: dt, amount: r.value, purpose: agent || 'топливо',
-            volume: null, note: 'Через фирму', mileage: null, formula: ''
+            volume: null, note: 'Через фирму', mileage: null, formula
           });
         }
       }
@@ -5648,8 +5823,7 @@ function openCarModal(item) {
       const r = safeEvalMath($('cmAmt').value);
       if (!r.ok || r.value < 0) { toast('Проверьте сумму', 'err'); return; }
       const dt = $('cmDate').value || todayIso();
-      const raw = $('cmAmt').value.trim().replace(/^=/,'');
-      const formula = /[+\-*/()]/.test(raw) ? raw : '';
+      const formula = extractFormula($('cmAmt').value);
       const kmVal = $('cmKm').value.trim() ? Number($('cmKm').value) : null;
       const volVal = $('cmVol').value.trim() ? Number($('cmVol').value) : null;
       const obj = {
@@ -5666,7 +5840,7 @@ function openCarModal(item) {
         STATE.db.carExpenses.unshift(obj);
         if ($('cmToFirm').checked) {
           STATE.db.firmExpenses.items.unshift({
-            id: genId('frm'), date: dt, amount: r.value, agent: obj.purpose,
+            id: genId('frm'), date: dt, amount: r.value, formula, agent: obj.purpose,
             hasVat: true, vatRate: STATE.db.settings.defaultVatRate || 20, type: 'счёт', writtenOff: false
           });
         }
@@ -5961,13 +6135,17 @@ function renderSavings() {
                 const d = pv !== null ? round2(v - pv) : null;
                 const isKub = kubAcc && kubAcc.id === a.id;
                 const kubCalc = isKub ? calcKubAccountValue(a, snaps, null) : null;
+                const accF = (!eff.isLiveKub && last.formulas && last.formulas[a.id]) ? last.formulas[a.id] : '';
                 return `<tr>
-                  <td class="c-main b">
-                    ${esc(a.name)}
-                    ${isKub && eff.isLiveKub
-                      ? `<span class="bdg bdg-g" style="margin-left:5px" title="Обновляется автоматически в реальном времени из «Сейф КУБ» (текущий остаток сейфа: ${fmtRub(eff.rawBal)})">⚡ авто из КУБ</span>
-                         <button type="button" class="btn btn-xs btn-out" id="sFlipKubSign" style="margin-left:4px;padding:1px 6px;font-size:10.5px" title="Переключить знак (долг «−» / актив «+»)">знак: ${eff.sign<0?'−':'+'}</button>`
-                      : (isKub ? `<span class="bdg" style="margin-left:5px">ручн.</span> <button type="button" class="btn btn-xs btn-out" id="sEnableKubAuto" style="margin-left:4px;padding:1px 6px;font-size:10.5px">🔄 Вкл. авто (${fmtNum(kubCalc.value)})</button>` : '')}
+                  <td class="c-main">
+                    <div class="b">
+                      ${esc(a.name)}
+                      ${isKub && eff.isLiveKub
+                        ? `<span class="bdg bdg-g" style="margin-left:5px" title="Обновляется автоматически в реальном времени из «Сейф КУБ» (текущий остаток сейфа: ${fmtRub(eff.rawBal)})">⚡ авто из КУБ</span>
+                           <button type="button" class="btn btn-xs btn-out" id="sFlipKubSign" style="margin-left:4px;padding:1px 6px;font-size:10.5px" title="Переключить знак (долг «−» / актив «+»)">знак: ${eff.sign<0?'−':'+'}</button>`
+                        : (isKub ? `<span class="bdg" style="margin-left:5px">ручн.</span> <button type="button" class="btn btn-xs btn-out" id="sEnableKubAuto" style="margin-left:4px;padding:1px 6px;font-size:10.5px">🔄 Вкл. авто (${fmtNum(kubCalc.value)})</button>` : '')}
+                    </div>
+                    ${accF ? `<div class="mut" style="font-size:11px">=${esc(accF)}</div>` : ''}
                   </td>
                   <td data-lbl="Валюта"><span class="bdg">${esc(a.currency)}</span></td>
                   <td class="c-val tr b money ${v<0?'neg':''}">${fmtNum(v)}</td>
@@ -6099,9 +6277,10 @@ function openSnapshotModal(snap) {
     ${accs.map(a => {
       const isKub = kubAcc && kubAcc.id === a.id;
       const useLiveAuto = isKub && isLiveTarget && !(snap && snap.kubManual);
+      const savedF = (snap && snap.formulas && snap.formulas[a.id]) ? snap.formulas[a.id] : '';
       const val = useLiveAuto
         ? initKubVal
-        : ((base.values && base.values[a.id] !== undefined) ? base.values[a.id] : '');
+        : (savedF || ((base.values && base.values[a.id] !== undefined) ? base.values[a.id] : ''));
       if (isKub) {
         const initHint = useLiveAuto
           ? `⚡ Автообновление: текущий остаток Сейфа КУБ ${fmtRub(initKubBal)} → ${fmtRub(initKubVal)}`
@@ -6114,13 +6293,14 @@ function openSnapshotModal(snap) {
               <button type="button" id="snKubRefresh" class="btn btn-xs btn-out" title="Подтянуть актуальный остаток из Сейфа КУБ на дату снимка">🔄 Из КУБ</button>
             </div>
           </div>
-          <input class="inp sn-acc-inp" id="snKubInp" data-aid="${esc(a.id)}" value="${esc(val)}" placeholder="0">
+          <input class="inp sn-acc-inp" id="snKubInp" data-aid="${esc(a.id)}" data-cur="${esc(a.currency)}" value="${esc(val)}" placeholder="0">
           <div class="chint" id="snKubHint">${esc(initHint)}</div>
         </div>`;
       }
       return `<div class="fld">
         <label>${esc(a.name)} (${esc(a.currency)})</label>
-        <input class="inp sn-acc-inp" data-aid="${esc(a.id)}" value="${esc(val)}" placeholder="0">
+        <input class="inp sn-acc-inp" data-aid="${esc(a.id)}" data-cur="${esc(a.currency)}" value="${esc(val)}" placeholder="0">
+        <div class="chint" data-sn-hint="${esc(a.id)}" style="min-height:0"></div>
       </div>`;
     }).join('')}
     <div class="mfoot"><button id="snSave" class="btn btn-pri">Сохранить снимок</button></div>
@@ -6143,10 +6323,29 @@ function openSnapshotModal(snap) {
       }
     };
 
+    document.querySelectorAll('.sn-acc-inp').forEach(inp => {
+      if (inp.id === 'snKubInp') return;
+      const hint = document.querySelector(`[data-sn-hint="${inp.dataset.aid}"]`);
+      if (!hint) return;
+      const suf = inp.dataset.cur === 'USD' ? ' $' : (inp.dataset.cur === 'EUR' ? ' €' : ' ₽');
+      const upd = () => {
+        const raw = inp.value.trim();
+        if (!raw || !extractFormula(raw)) { hint.textContent = ''; return; }
+        const r = safeEvalMath(raw);
+        hint.textContent = r.ok ? ('= ' + fmtNum(r.value) + suf) : 'Ошибка в выражении';
+      };
+      inp.addEventListener('input', upd);
+      upd();
+    });
     if ($('snKubInp')) {
       $('snKubInp').addEventListener('input', () => {
         kubUserEdited = true;
         applyKubForCurrentDate(false);
+        const raw = $('snKubInp').value.trim();
+        if (extractFormula(raw) && $('snKubHint')) {
+          const r = safeEvalMath(raw);
+          $('snKubHint').textContent = (r.ok ? `= ${fmtRub(r.value)} • ` : 'Ошибка в выражении • ') + $('snKubHint').textContent;
+        }
       });
     }
     if ($('snDate')) {
@@ -6193,12 +6392,15 @@ function openSnapshotModal(snap) {
     };
     $('snSave').onclick = async () => {
       const vals = {};
+      const formulas = {};
       for (const inp of document.querySelectorAll('.sn-acc-inp')) {
         const raw = inp.value.trim();
         if (!raw) continue;
         const r = safeEvalMath(raw);
         if (!r.ok) { toast('Ошибка формулы в счёте', 'err'); return; }
         vals[inp.dataset.aid] = r.value;
+        const fExpr = extractFormula(raw);
+        if (fExpr) formulas[inp.dataset.aid] = fExpr;
       }
       if (kubAcc) {
         kubAcc.kubSign = activeKubSign;
@@ -6211,6 +6413,7 @@ function openSnapshotModal(snap) {
         usdRate: $('snUsd').value ? Number($('snUsd').value) : null,
         eurRate: $('snEur').value ? Number($('snEur').value) : null,
         values: vals,
+        formulas,
         kubManual: isLiveTarget ? !!kubUserEdited : !!(snap && snap.kubManual)
       };
       if (snap) Object.assign(snap, obj);
@@ -6811,6 +7014,14 @@ function renderAnalytics() {
               <div class="an-bar-track"><div class="an-bar-fill" style="width:${Math.min(100, Math.max(1, pct)).toFixed(1)}%;background:${col}"></div></div>
             </div>`;
           }).join('') : '<div class="mut">Нет данных по расходам Бюджета за выбранный год</div>'}
+          ${(() => {
+            const yrFirmOth = round2(Array.from({ length: 12 }, (_, i) => getFirmAutoExpensesForMonth(yr, i + 1).other).reduce((a, b) => a + b, 0));
+            if (!yrFirmOth) return '';
+            return `<div style="border-top:1px dashed var(--brd);padding-top:8px;margin-top:4px;display:flex;justify-content:space-between;align-items:baseline;font-size:12.5px;gap:8px;flex-wrap:wrap">
+              <span class="b" style="color:var(--pri)">🏢 Покупки со счёта фирмы (кроме топл./подвала)</span>
+              <span class="money b" style="color:var(--pri)">${fmtRub(yrFirmOth)} <span class="mut" style="font-weight:500;font-size:11.5px">(всего с фирмой: ${fmtRub(round2(totExp + yrFirmOth))})</span></span>
+            </div>`;
+          })()}
         </div>
       </div>
     </div>
@@ -7477,7 +7688,7 @@ function openLedgerRowModal(tbl, item) {
     $('lrSave').onclick = async () => {
       const r = safeEvalMath($('lrAmt').value);
       if (!r.ok || r.value <= 0) { toast('Укажите корректную сумму', 'err'); return; }
-      const raw = $('lrAmt').value.trim().replace(/^=/,'');
+      const raw = $('lrAmt').value;
       const obj = {
         id: item ? item.id : genId('row'),
         date: $('lrDate').value || todayIso(),
@@ -7485,7 +7696,7 @@ function openLedgerRowModal(tbl, item) {
         expense: $('lrDir').value === 'expense' ? r.value : 0,
         category: $('lrCat').value,
         desc: $('lrDesc').value.trim(),
-        formula: /[+\-*/()]/.test(raw) ? raw : '',
+        formula: extractFormula(raw),
         note: $('lrNote').value.trim()
       };
       if (item) Object.assign(item, obj);
@@ -7583,14 +7794,14 @@ function openExpenseRowModal(tbl, item) {
     $('erSave').onclick = async () => {
       const r = safeEvalMath($('erAmt').value);
       if (!r.ok || r.value < 0) { toast('Проверьте сумму', 'err'); return; }
-      const raw = $('erAmt').value.trim().replace(/^=/,'');
+      const raw = $('erAmt').value;
       const obj = {
         id: item ? item.id : genId('row'),
         date: $('erDate').value || todayIso(),
         category: $('erCat').value,
         amount: r.value,
         desc: $('erDesc').value.trim(),
-        formula: /[+\-*/()]/.test(raw) ? raw : '',
+        formula: extractFormula(raw),
         note: $('erNote').value.trim()
       };
       if (item) Object.assign(item, obj);
@@ -7691,7 +7902,7 @@ function openCustomVehModal(tbl, item) {
     $('cvmSave').onclick = async () => {
       const r = safeEvalMath($('cvmAmt').value);
       if (!r.ok || r.value < 0) { toast('Проверьте сумму', 'err'); return; }
-      const raw = $('cvmAmt').value.trim().replace(/^=/,'');
+      const raw = $('cvmAmt').value;
       const kmVal = $('cvmKm').value.trim() ? Number($('cvmKm').value) : null;
       const volVal = $('cvmVol').value.trim() ? Number($('cvmVol').value) : null;
       const obj = {
@@ -7702,7 +7913,7 @@ function openCustomVehModal(tbl, item) {
         volume: Number.isFinite(volVal) ? volVal : null,
         mileage: Number.isFinite(kmVal) ? kmVal : null,
         note: $('cvmNote').value.trim(),
-        formula: /[+\-*/()]/.test(raw) ? raw : ''
+        formula: extractFormula(raw)
       };
       if (item) Object.assign(item, obj);
       else tbl.items.unshift(obj);
@@ -7815,8 +8026,8 @@ function openDynamicRowModal(tbl, item) {
           const r = safeEvalMath(raw);
           if (!r.ok) { toast(`Ошибка формулы в «${c.label}»`, 'err'); return; }
           vals[c.key] = r.value;
-          const clean = raw.replace(/^=/,'');
-          if (/[+\-*/()]/.test(clean)) formulas[c.key] = clean;
+          const fExpr = extractFormula(raw);
+          if (fExpr) formulas[c.key] = fExpr;
         } else {
           vals[c.key] = el.value.trim();
         }
@@ -8879,7 +9090,7 @@ function renderSettings() {
   $('mainView').innerHTML = `
     <div class="phead">
       <div>
-        <div class="ptitle">⚙️ Настройки, автономность и защита <span class="bdg bdg-b" style="vertical-align:middle">v4.13</span></div>
+        <div class="ptitle">⚙️ Настройки, автономность и защита <span class="bdg bdg-b" style="vertical-align:middle">v4.14</span></div>
         <div class="mut" style="font-size:12px">Локальная работа без интернета, облако Dropbox, экспорт Excel и смена мастер-пароля</div>
       </div>
     </div>
