@@ -407,6 +407,20 @@ tr.row-selected td:first-child{box-shadow:inset 3px 0 0 var(--pri)}
   .firm-sum-acts{width:100%}
   .firm-sum-acts .btn{flex:1 1 auto}
 }
+
+/* === v4.8: SAVINGS CHART DATES/VALUES & KUB SAFE AUTO-LINK === */
+.sav-chart-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;padding-bottom:4px}
+.sav-chart-info{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 14px;padding:7px 10px;border-radius:8px;background:var(--alt);border:1px solid var(--brd);font-size:12px;margin-bottom:8px}
+.sav-pt{cursor:pointer}
+.sav-pt .sav-guide{stroke:var(--brd);stroke-dasharray:2,3;stroke-width:1;opacity:.45;transition:opacity .12s,stroke .12s}
+.sav-pt:hover .sav-guide,.sav-pt.active .sav-guide{stroke:var(--pri);opacity:.9;stroke-width:1.4}
+.sav-pt .sav-dot-tot,.sav-pt .sav-dot-rub{transition:r .12s}
+.sav-pt:hover .sav-dot-tot,.sav-pt.active .sav-dot-tot{r:5.5}
+.sav-pt:hover .sav-dot-rub,.sav-pt.active .sav-dot-rub{r:5}
+.sn-kub-head{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:4px}
+.sn-kub-head label{margin-bottom:0!important}
+.sn-kub-acts{display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap}
+.sn-kub-banner{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:8px 10px;border-radius:9px;background:var(--pris);border:1px solid rgba(37,99,235,.28);font-size:12px;margin-bottom:10px}
 </style>
 </head>
 <body>
@@ -414,7 +428,7 @@ tr.row-selected td:first-child{box-shadow:inset 3px 0 0 var(--pri)}
   <div class="lock-box">
     <div class="lock-top">
       <div class="lock-ico">₽</div>
-      <div><div style="font-size:20px;font-weight:800">FinVault</div><div style="font-size:12px;color:#94a3b8">Единая зашифрованная база • AES-256-GCM • v4.6</div></div>
+      <div><div style="font-size:20px;font-weight:800">FinVault</div><div style="font-size:12px;color:#94a3b8">Единая зашифрованная база • AES-256-GCM • v4.8</div></div>
     </div>
     <div id="unlockView" class="hidden">
       <div id="quickUnlockBox" class="hidden" style="margin-bottom:10px">
@@ -547,6 +561,7 @@ const STATE = {
   firmSelected: [],
   carFilter: 'all',
   carSearch: '',
+  savingsChartAll: false,
   ctYear: 'all',
   ctCat: 'all',
   ctSearch: '',
@@ -2983,6 +2998,35 @@ function renderIncomes() {
 }
 
 /* ==================== CROSS-LINK HELPERS ==================== */
+function getIncomeCellInfo(dateStr, colKey) {
+  if (!dateStr || !colKey) return null;
+  const [yStr, mStr] = String(dateStr).split('-');
+  const mNum = Number(mStr);
+  if (!yStr || !mNum || mNum < 1 || mNum > 12) return null;
+  const yObj = STATE.db && STATE.db.incomes && STATE.db.incomes[yStr];
+  if (!yObj || !Array.isArray(yObj.months)) return null;
+  const mRow = yObj.months.find(x => x.month === mNum);
+  if (!mRow) return null;
+  const col = (yObj.columns || []).find(c => c.key === colKey);
+  const colLabel = col ? col.label : (colKey === 'firm_profit' ? 'Прибыль Стройрек' : (colKey === 'firm_zp' ? 'ЗП Стройрек' : colKey));
+  return {
+    yStr, mNum, mRow, colKey, colLabel,
+    value: round2(Number((mRow.values || {})[colKey]) || 0),
+    formula: (mRow.formulas && mRow.formulas[colKey]) || ''
+  };
+}
+
+function getBudgetReturnInfo(dateStr) {
+  if (!dateStr) return null;
+  const [yStr, mStr] = String(dateStr).split('-');
+  const mNum = Number(mStr);
+  if (!yStr || !mNum || mNum < 1 || mNum > 12) return null;
+  const bYr = STATE.db && STATE.db.budget && STATE.db.budget[yStr];
+  const rec = bYr && bYr[String(mNum)];
+  if (!rec) return null;
+  return { yStr, mNum, rec, value: round2(Number(rec.returnsFirm) || 0) };
+}
+
 function addToIncomeCell(dateStr, colKey, amount, addFormulaStr = '') {
   if (!dateStr || !amount) return;
   const [yStr, mStr] = dateStr.split('-');
@@ -3017,6 +3061,71 @@ function addToIncomeCell(dateStr, colKey, amount, addFormulaStr = '') {
   mRow.formulas[colKey] = prevF ? (prevF + '+' + part) : part;
 }
 
+function splitTopLevelPlusTerms(expr) {
+  const s = String(expr || '').replace(/\s+/g, '');
+  if (!s) return null;
+  const terms = [];
+  let depth = 0, start = 0;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (ch === '(') depth++;
+    else if (ch === ')') { depth--; if (depth < 0) return null; }
+    else if (depth === 0 && ch === '-' && i > start) return null;
+    else if (depth === 0 && ch === '+') {
+      if (i > start) terms.push(s.slice(start, i));
+      start = i + 1;
+    }
+  }
+  if (depth !== 0) return null;
+  if (start < s.length) terms.push(s.slice(start));
+  return terms;
+}
+
+function removeFromIncomeCell(dateStr, colKey, amount, removeFormulaStr = '') {
+  const amt = round2(Number(amount) || 0);
+  if (!dateStr || !colKey || amt <= 0) return { changed: false };
+  const info = getIncomeCellInfo(dateStr, colKey);
+  if (!info) return { changed: false };
+  const prev = info.value;
+  let next = round2(prev - amt);
+  if (prev >= 0 && next < 0) next = 0;
+  if (Math.abs(next) < 0.005) next = 0;
+  info.mRow.values[colKey] = next;
+
+  if (!info.mRow.formulas) info.mRow.formulas = {};
+  if (next === 0) {
+    delete info.mRow.formulas[colKey];
+  } else if (info.mRow.formulas[colKey]) {
+    const terms = splitTopLevelPlusTerms(info.mRow.formulas[colKey]);
+    let updatedFormula = null;
+    if (terms && terms.length) {
+      const cleanRem = String(removeFormulaStr || '').replace(/\s+/g, '');
+      const cleanAmt = String(amt);
+      let idx = -1;
+      for (let i = terms.length - 1; i >= 0; i--) {
+        if ((cleanRem && terms[i] === cleanRem) || terms[i] === cleanAmt) { idx = i; break; }
+      }
+      if (idx === -1) {
+        for (let i = terms.length - 1; i >= 0; i--) {
+          const ev = safeEvalMath(terms[i]);
+          if (ev.ok && Math.abs(ev.value - amt) < 0.01) { idx = i; break; }
+        }
+      }
+      if (idx !== -1) {
+        terms.splice(idx, 1);
+        const joined = terms.join('+');
+        if (joined && /[+\-*/()]/.test(joined)) {
+          const evAll = safeEvalMath(joined);
+          if (evAll.ok && Math.abs(evAll.value - next) < 0.01) updatedFormula = joined;
+        }
+      }
+    }
+    if (updatedFormula) info.mRow.formulas[colKey] = updatedFormula;
+    else delete info.mRow.formulas[colKey];
+  }
+  return { changed: prev !== next, prev, next, colLabel: info.colLabel, yStr: info.yStr, mNum: info.mNum };
+}
+
 function addToBudgetFirmReturn(dateStr, amount) {
   if (!dateStr || !amount) return;
   const [yStr, mStr] = dateStr.split('-');
@@ -3025,6 +3134,56 @@ function addToBudgetFirmReturn(dateStr, amount) {
   const bYr = ensureBudgetYear(yStr);
   const rec = bYr[String(mNum)];
   rec.returnsFirm = round2((rec.returnsFirm || 0) + amount);
+}
+
+function removeFromBudgetFirmReturn(dateStr, amount) {
+  const amt = round2(Number(amount) || 0);
+  if (!dateStr || amt <= 0) return { changed: false };
+  const info = getBudgetReturnInfo(dateStr);
+  if (!info) return { changed: false };
+  const prev = info.value;
+  let next = round2(prev - amt);
+  if (prev >= 0 && next < 0) next = 0;
+  if (Math.abs(next) < 0.005) next = 0;
+  info.rec.returnsFirm = next;
+  return { changed: prev !== next, prev, next, yStr: info.yStr, mNum: info.mNum };
+}
+
+function getKubDefaultIncomeCol(category) {
+  if (category === 'Прибыль Усов') return 'firm_profit';
+  if (category === 'ЗП Усов' || category === 'Компенсация НДС') return 'firm_zp';
+  return null;
+}
+
+function getKubIncomeLink(item) {
+  if (!item) return null;
+  if (item.linkedIncomeCol === null) return null;
+  if (typeof item.linkedIncomeCol === 'string' && item.linkedIncomeCol) {
+    const amt = round2(Number(item.linkedIncomeAmt != null ? item.linkedIncomeAmt : item.expense) || 0);
+    if (amt <= 0) return null;
+    return { col: item.linkedIncomeCol, amount: amt, date: item.linkedIncomeDate || item.date, explicit: true };
+  }
+  // Legacy items created before explicit link tracking
+  if (Number(item.expense) > 0) {
+    const col = getKubDefaultIncomeCol(item.category);
+    if (col) return { col, amount: round2(Number(item.expense)), date: item.date, explicit: false };
+  }
+  return null;
+}
+
+function getKubBudgetLink(item) {
+  if (!item) return null;
+  if (item.linkedBudgetReturn === false) return null;
+  if (item.linkedBudgetReturn === true) {
+    const amt = round2(Number(item.linkedBudgetAmt != null ? item.linkedBudgetAmt : item.expense) || 0);
+    if (amt <= 0) return null;
+    return { amount: amt, date: item.linkedBudgetDate || item.date, explicit: true };
+  }
+  // Legacy Auto/trips items created before explicit link tracking
+  if (Number(item.expense) > 0 && item.category === 'Авто / поездки') {
+    return { amount: round2(Number(item.expense)), date: item.date, explicit: false };
+  }
+  return null;
 }
 
 /* ==================== TAB 3: KUB SAFE ==================== */
@@ -3254,6 +3413,8 @@ function renderKub(opts = {}) {
                   <div class="b">${esc(x.desc || '—')}${x.reconciled ? ' <span class="bdg bdg-b" title="Взаимозачёт (*)">*</span>' : ''}</div>
                   <div style="font-size:11.5px;margin-top:2px">
                     <span class="bdg">${esc(x.category || 'Прочее')}</span>
+                    ${x.linkedIncomeCol ? `<span class="bdg bdg-g" style="margin-left:4px" title="Связано с таблицей «Доходы»">💰 Доходы</span>` : ''}
+                    ${x.linkedBudgetReturn ? `<span class="bdg bdg-b" style="margin-left:4px" title="Связано с «Бюджет → Возвраты Стройрек»">📊 Бюджет</span>` : ''}
                     ${x.counterparty ? `<span class="mut" style="margin-left:5px">${esc(x.counterparty)}</span>` : ''}
                     ${x.formula ? `<span class="mut" style="margin-left:5px">=${esc(x.formula)}</span>` : ''}
                     ${x.note ? `<div class="mut">${esc(x.note)}</div>` : ''}
@@ -3359,11 +3520,98 @@ function renderKub(opts = {}) {
     if (it) openKubModal(it);
   });
   document.querySelectorAll('[data-k-del]').forEach(b => b.onclick = async () => {
-    if (!confirm('Удалить операцию из Сейфа КУБ?')) return;
-    const delId = b.dataset.kDel;
-    STATE.db.kubSafe = all.filter(x => x.id !== delId);
+    const it = all.find(x => x.id === b.dataset.kDel);
+    if (!it) return;
+    await handleKubDelete(it);
+  });
+}
+
+async function handleKubDelete(it) {
+  const incLink = getKubIncomeLink(it);
+  const incInfo = incLink ? getIncomeCellInfo(incLink.date, incLink.col) : null;
+  const budLink = getKubBudgetLink(it);
+  const budInfo = budLink ? getBudgetReturnInfo(budLink.date) : null;
+
+  const showInc = !!(incLink && incInfo);
+  const showBud = !!(budLink && budInfo);
+
+  const performDelete = async (removeInc, removeBud) => {
+    const delId = it.id;
+    STATE.db.kubSafe = (STATE.db.kubSafe || []).filter(x => x.id !== delId);
     STATE.kubSelected = (STATE.kubSelected || []).filter(id => id !== delId);
-    await saveVault(); renderKub();
+    const notes = [];
+    if (removeInc && incLink) {
+      const res = removeFromIncomeCell(incLink.date, incLink.col, incLink.amount, it.formula || '');
+      if (res.changed) notes.push(`Доходы (${res.colLabel}): −${fmtRub(round2(res.prev - res.next))}`);
+    }
+    if (removeBud && budLink) {
+      const resB = removeFromBudgetFirmReturn(budLink.date, budLink.amount);
+      if (resB.changed) notes.push(`Бюджет (Возвраты): −${fmtRub(round2(resB.prev - resB.next))}`);
+    }
+    await saveVault();
+    renderKub();
+    toast(notes.length ? `Удалено из Сейфа КУБ • ${notes.join(' • ')}` : 'Операция удалена из Сейфа КУБ', 'warn');
+  };
+
+  if (!showInc && !showBud) {
+    if (!confirm('Удалить операцию из Сейфа КУБ?')) return;
+    await performDelete(false, false);
+    return;
+  }
+
+  const incCanSub = showInc && incInfo.value > 0;
+  const incNext = showInc ? Math.max(0, round2(incInfo.value - incLink.amount)) : 0;
+  const incDefChk = incCanSub && (incLink.explicit || incInfo.value >= incLink.amount - 0.01);
+
+  const budCanSub = showBud && budInfo.value > 0;
+  const budNext = showBud ? Math.max(0, round2(budInfo.value - budLink.amount)) : 0;
+  const budDefChk = budCanSub && (budLink.explicit || budInfo.value >= budLink.amount - 0.01);
+
+  const amtTxt = it.expense ? `−${fmtRub(it.expense)}` : `+${fmtRub(it.income)}`;
+  openModal('🗑 Удалить операцию из Сейфа КУБ', `
+    <div class="lstat" style="margin-top:0;margin-bottom:11px;background:var(--alt);color:var(--txt);border-color:var(--brd)">
+      <div class="b">${esc(it.date)} • ${esc(it.desc || it.category || 'Операция')}</div>
+      <div style="font-size:12px;margin-top:2px">
+        <span class="bdg">${esc(it.category || 'Прочее')}</span>
+        <span class="money b ${it.expense?'neg':'pos'}" style="margin-left:6px">${amtTxt}</span>
+      </div>
+    </div>
+    ${showInc ? `
+      <label class="chk" style="align-items:flex-start">
+        <input type="checkbox" id="kdDelInc" ${incDefChk ? 'checked' : ''} ${!incCanSub ? 'disabled' : ''} style="margin-top:2px">
+        <span>
+          <b>Также вычесть ${fmtRub(incLink.amount)} из «Доходы → ${esc(incInfo.colLabel)}»</b> (${MONTHS_RU[incInfo.mNum - 1]} ${esc(incInfo.yStr)})
+          <div class="mut" style="font-size:11.5px;margin-top:2px">
+            ${incCanSub
+              ? `Сейчас: <b class="money">${fmtRub(incInfo.value)}</b> → Станет: <b class="money">${fmtRub(incNext)}</b>${!incLink.explicit ? ' (определено по категории)' : ''}`
+              : 'В таблице «Доходы» в этой ячейке сейчас 0,00 ₽'}
+          </div>
+        </span>
+      </label>` : ''}
+    ${showBud ? `
+      <label class="chk" style="align-items:flex-start">
+        <input type="checkbox" id="kdDelBud" ${budDefChk ? 'checked' : ''} ${!budCanSub ? 'disabled' : ''} style="margin-top:2px">
+        <span>
+          <b>Также вычесть ${fmtRub(budLink.amount)} из «Бюджет → Возвраты Стройрек»</b> (${MONTHS_RU[budInfo.mNum - 1]} ${esc(budInfo.yStr)})
+          <div class="mut" style="font-size:11.5px;margin-top:2px">
+            ${budCanSub
+              ? `Сейчас: <b class="money">${fmtRub(budInfo.value)}</b> → Станет: <b class="money">${fmtRub(budNext)}</b>`
+              : 'В «Бюджете» в этом месяце возвраты Стройрек равны 0,00 ₽'}
+          </div>
+        </span>
+      </label>` : ''}
+    <div class="mfoot">
+      <button type="button" id="kdCancel" class="btn btn-out">Отмена</button>
+      <button type="button" id="kdConfirm" class="btn btn-err">🗑 Удалить</button>
+    </div>
+  `, (close) => {
+    $('kdCancel').onclick = close;
+    $('kdConfirm').onclick = async () => {
+      const rmInc = !!($('kdDelInc') && $('kdDelInc').checked);
+      const rmBud = !!($('kdDelBud') && $('kdDelBud').checked);
+      close();
+      await performDelete(rmInc, rmBud);
+    };
   });
 }
 
@@ -3422,7 +3670,8 @@ function openKubAutoModal() {
     $('kaSave').onclick = async () => {
       if (lastCalc.total <= 0) { toast('Введите километраж', 'err'); return; }
       const dt = $('kaDate').value || todayIso();
-      STATE.db.kubSafe.unshift({
+      const linkBud = $('kaToBudget').checked;
+      const obj = {
         id: genId('kub'),
         date: dt,
         income: 0,
@@ -3432,9 +3681,16 @@ function openKubAutoModal() {
         counterparty: 'Усов',
         formula: lastCalc.formula,
         note: '',
-        reconciled: false
-      });
-      if ($('kaToBudget').checked) addToBudgetFirmReturn(dt, lastCalc.total);
+        reconciled: false,
+        linkedIncomeCol: null,
+        linkedBudgetReturn: linkBud
+      };
+      if (linkBud) {
+        addToBudgetFirmReturn(dt, lastCalc.total);
+        obj.linkedBudgetAmt = lastCalc.total;
+        obj.linkedBudgetDate = dt;
+      }
+      STATE.db.kubSafe.unshift(obj);
       await saveVault(); close(); renderKub(); toast('Поездка добавлена (' + fmtRub(lastCalc.total) + ')');
     };
   });
@@ -3442,6 +3698,14 @@ function openKubAutoModal() {
 
 function openKubModal(item) {
   const isInc = item ? (item.income > 0 && item.expense === 0) : false;
+  const oldIncLink = item ? getKubIncomeLink(item) : null;
+  const oldIncInfo = oldIncLink ? getIncomeCellInfo(oldIncLink.date, oldIncLink.col) : null;
+  const oldBudLink = item ? getKubBudgetLink(item) : null;
+  const oldBudInfo = oldBudLink ? getBudgetReturnInfo(oldBudLink.date) : null;
+
+  const editIncDefChk = !!(oldIncLink && (oldIncLink.explicit || (oldIncInfo && oldIncInfo.value >= oldIncLink.amount - 0.01)));
+  const editBudDefChk = !!(oldBudLink && (oldBudLink.explicit || (oldBudInfo && oldBudInfo.value >= oldBudLink.amount - 0.01)));
+
   openModal(item ? 'Редактировать операцию Сейфа КУБ' : 'Новая операция в Сейфе КУБ', `
     <div class="frow">
       <div class="fld"><label>Тип операции</label>
@@ -3466,17 +3730,34 @@ function openKubModal(item) {
         <label class="chk hidden" id="kmLinkVatWrap"><input type="checkbox" id="kmLinkVat" checked> Списать все открытые НДС-позиции в «Через фирму»</label>
         <label class="chk hidden" id="kmLinkBudWrap"><input type="checkbox" id="kmLinkBud"> Прибавить к «Возвраты Стройрек» в Бюджете</label>
       </div>
-    ` : ''}
+    ` : `
+      <div id="kmEditLinks" style="margin-top:8px">
+        <label class="chk hidden" id="kmEditIncWrap"><input type="checkbox" id="kmEditInc" ${editIncDefChk ? 'checked' : ''}> <span id="kmEditIncLbl">Синхронизировать изменение с таблицей «Доходы»</span></label>
+        <label class="chk hidden" id="kmEditBudWrap"><input type="checkbox" id="kmEditBud" ${editBudDefChk ? 'checked' : ''}> Синхронизировать изменение с «Бюджет → Возвраты Стройрек»</label>
+      </div>
+    `}
     <div class="mfoot"><button id="kmSave" class="btn btn-pri">Сохранить</button></div>
   `, (close) => {
     bindCalcPreview($('kmAmt'), $('kmHint'));
     const syncLinksUi = () => {
-      if (item) return;
       const cat = $('kmCat').value;
       const dir = $('kmDir').value;
-      $('kmLinkIncWrap').classList.toggle('hidden', !(dir === 'expense' && (cat === 'ЗП Усов' || cat === 'Прибыль Усов' || cat === 'Компенсация НДС')));
-      $('kmLinkVatWrap').classList.toggle('hidden', !(dir === 'expense' && cat === 'Компенсация НДС'));
-      $('kmLinkBudWrap').classList.toggle('hidden', !(dir === 'expense' && (cat === 'Авто / поездки' || cat === 'Расходы / прочее' || cat === 'Командировка')));
+      const newIncCol = (dir === 'expense') ? getKubDefaultIncomeCol(cat) : null;
+      const isBudCat = (dir === 'expense' && (cat === 'Авто / поездки' || cat === 'Расходы / прочее' || cat === 'Командировка'));
+      if (!item) {
+        $('kmLinkIncWrap').classList.toggle('hidden', !newIncCol);
+        $('kmLinkVatWrap').classList.toggle('hidden', !(dir === 'expense' && cat === 'Компенсация НДС'));
+        $('kmLinkBudWrap').classList.toggle('hidden', !isBudCat);
+      } else {
+        const showEditInc = !!(oldIncLink || newIncCol);
+        $('kmEditIncWrap').classList.toggle('hidden', !showEditInc);
+        if (showEditInc && $('kmEditIncLbl')) {
+          if (oldIncLink && newIncCol) $('kmEditIncLbl').textContent = 'Обновить соответствующую сумму в таблице «Доходы»';
+          else if (oldIncLink && !newIncCol) $('kmEditIncLbl').textContent = 'Убрать прежнюю сумму из таблицы «Доходы»';
+          else $('kmEditIncLbl').textContent = 'Добавить сумму в таблицу «Доходы» (ЗП / Прибыль Стройрек)';
+        }
+        $('kmEditBudWrap').classList.toggle('hidden', !(oldBudLink || isBudCat));
+      }
     };
     $('kmCat').onchange = syncLinksUi;
     $('kmDir').onchange = syncLinksUi;
@@ -3490,6 +3771,9 @@ function openKubModal(item) {
       const cat = $('kmCat').value;
       const raw = $('kmAmt').value.trim().replace(/^=/,'');
       const formula = /[+\-*/()]/.test(raw) ? raw : '';
+      const newIncCol = (dir === 'expense') ? getKubDefaultIncomeCol(cat) : null;
+      const isBudCat = (dir === 'expense' && (cat === 'Авто / поездки' || cat === 'Расходы / прочее' || cat === 'Командировка'));
+
       const obj = {
         id: item ? item.id : genId('kub'),
         date: dt,
@@ -3502,20 +3786,57 @@ function openKubModal(item) {
         note: $('kmNote').value.trim(),
         reconciled: $('kmRec').checked
       };
+
       if (item) {
+        const oldFormula = item.formula || '';
         Object.assign(item, obj);
+        if ($('kmEditInc') && !$('kmEditIncWrap').classList.contains('hidden') && $('kmEditInc').checked) {
+          if (oldIncLink) removeFromIncomeCell(oldIncLink.date, oldIncLink.col, oldIncLink.amount, oldFormula);
+          if (newIncCol) {
+            addToIncomeCell(dt, newIncCol, r.value);
+            item.linkedIncomeCol = newIncCol;
+            item.linkedIncomeAmt = r.value;
+            item.linkedIncomeDate = dt;
+          } else {
+            item.linkedIncomeCol = null;
+            delete item.linkedIncomeAmt;
+            delete item.linkedIncomeDate;
+          }
+        }
+        if ($('kmEditBud') && !$('kmEditBudWrap').classList.contains('hidden') && $('kmEditBud').checked) {
+          if (oldBudLink) removeFromBudgetFirmReturn(oldBudLink.date, oldBudLink.amount);
+          if (isBudCat) {
+            addToBudgetFirmReturn(dt, r.value);
+            item.linkedBudgetReturn = true;
+            item.linkedBudgetAmt = r.value;
+            item.linkedBudgetDate = dt;
+          } else {
+            item.linkedBudgetReturn = false;
+            delete item.linkedBudgetAmt;
+            delete item.linkedBudgetDate;
+          }
+        }
       } else {
-        STATE.db.kubSafe.unshift(obj);
-        if ($('kmLinkInc') && !$('kmLinkIncWrap').classList.contains('hidden') && $('kmLinkInc').checked) {
-          const col = cat === 'Прибыль Усов' ? 'firm_profit' : 'firm_zp';
-          addToIncomeCell(dt, col, r.value);
+        if ($('kmLinkInc') && !$('kmLinkIncWrap').classList.contains('hidden') && $('kmLinkInc').checked && newIncCol) {
+          addToIncomeCell(dt, newIncCol, r.value);
+          obj.linkedIncomeCol = newIncCol;
+          obj.linkedIncomeAmt = r.value;
+          obj.linkedIncomeDate = dt;
+        } else {
+          obj.linkedIncomeCol = null;
         }
         if ($('kmLinkVat') && !$('kmLinkVatWrap').classList.contains('hidden') && $('kmLinkVat').checked) {
           STATE.db.firmExpenses.items.forEach(fi => { if (!fi.writtenOff) fi.writtenOff = true; });
         }
         if ($('kmLinkBud') && !$('kmLinkBudWrap').classList.contains('hidden') && $('kmLinkBud').checked) {
           addToBudgetFirmReturn(dt, r.value);
+          obj.linkedBudgetReturn = true;
+          obj.linkedBudgetAmt = r.value;
+          obj.linkedBudgetDate = dt;
+        } else {
+          obj.linkedBudgetReturn = false;
         }
+        STATE.db.kubSafe.unshift(obj);
       }
       await saveVault(); close(); renderKub(); toast('Операция сохранена');
     };
@@ -4278,6 +4599,74 @@ function openCarModal(item) {
 }
 
 /* ==================== TAB 6: SAVINGS (NO CRYPTO TAB) ==================== */
+function getKubSafeBalance(upToDate = null) {
+  const list = (STATE.db && Array.isArray(STATE.db.kubSafe)) ? STATE.db.kubSafe : [];
+  let inc = 0, exp = 0;
+  for (const x of list) {
+    if (upToDate && x.date && String(x.date) > String(upToDate)) continue;
+    inc += Number(x.income) || 0;
+    exp += Number(x.expense) || 0;
+  }
+  return round2(inc - exp);
+}
+
+function findKubSavingsAccount(accounts) {
+  const list = accounts || [];
+  const explicit = list.find(a => a && a.linkSource === 'kubSafe');
+  if (explicit) return explicit;
+  const byKub = list.find(a => a && a.linkSource !== 'none' && /куб|\bkub\b/i.test(String(a.name || '')));
+  if (byKub) return byKub;
+  const bySafe = list.find(a => a && a.linkSource !== 'none' && /сейф/i.test(String(a.name || '')));
+  if (bySafe) return bySafe;
+  return null;
+}
+
+function getKubAccountSign(acc, snapshots) {
+  if (!acc) return 1;
+  if (acc.kubSign === -1 || acc.kubSign === 1) return acc.kubSign;
+  if (acc.isDebt || /долг|минус/i.test(String(acc.name || ''))) return -1;
+  const snaps = snapshots || [];
+  for (let i = snaps.length - 1; i >= 0; i--) {
+    const raw = (snaps[i].values || {})[acc.id];
+    const num = Number(raw);
+    if (raw !== undefined && raw !== '' && Number.isFinite(num) && num !== 0) {
+      return num < 0 ? -1 : 1;
+    }
+  }
+  return 1;
+}
+
+function calcKubAccountValue(acc, snapshots, upToDate = null) {
+  const rawBal = getKubSafeBalance(upToDate);
+  const sign = getKubAccountSign(acc, snapshots);
+  const value = round2(sign * rawBal);
+  return { rawBal, sign, value };
+}
+
+function fmtShortDateRu(iso) {
+  const s = String(iso || '').trim();
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s);
+  if (!m) return s || '—';
+  return `${m[3]}.${m[2]}.${m[1].slice(2)}`;
+}
+
+function fmtFullDateRu(iso) {
+  const s = String(iso || '').trim();
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s);
+  if (!m) return s || '—';
+  return `${m[3]}.${m[2]}.${m[1]}`;
+}
+
+function fmtCompactRub(v) {
+  const n = Number(v) || 0;
+  const abs = Math.abs(n);
+  const sign = n < 0 ? '−' : '';
+  if (abs >= 1000000) return sign + (abs / 1000000).toFixed(2).replace('.', ',') + 'М';
+  if (abs >= 10000) return sign + Math.round(abs / 1000) + 'к';
+  if (abs >= 1000) return sign + (abs / 1000).toFixed(1).replace('.', ',') + 'к';
+  return sign + Math.round(abs);
+}
+
 function calcSnapshotTotals(snap, accounts) {
   let rub = 0, usd = 0, eur = 0;
   for (const acc of accounts) {
@@ -4302,25 +4691,94 @@ function renderSavings() {
   const lastT = last ? calcSnapshotTotals(last, accs) : { rub:0, usd:0, eur:0, fxRub:0, totalNet:0 };
   const prevT = prev ? calcSnapshotTotals(prev, accs) : null;
   const delta = prevT ? round2(lastT.totalNet - prevT.totalNet) : null;
+  const kubAcc = findKubSavingsAccount(accs);
+  const kubLiveBal = getKubSafeBalance(null);
 
-  // Build SVG line chart of snapshots (rubles & total with fx)
-  const pts = snaps.map(sn => ({ num: sn.num, date: sn.date, ...calcSnapshotTotals(sn, accs) }));
-  const chartSnaps = pts.slice(-18);
+  // Build SVG line chart of snapshots (rubles & total with fx) with dates and amounts on every point
+  const pts = snaps.map((sn, idx) => {
+    const t = calcSnapshotTotals(sn, accs);
+    const pPrev = idx > 0 ? calcSnapshotTotals(snaps[idx - 1], accs) : null;
+    const dNet = pPrev ? round2(t.totalNet - pPrev.totalNet) : null;
+    return { num: sn.num, date: sn.date, dNet, ...t };
+  });
+  const chartSnaps = STATE.savingsChartAll ? pts : pts.slice(-18);
   const valsForScale = chartSnaps.flatMap(p => [p.rub, p.fxRub !== null ? p.totalNet : p.rub]);
-  const minV = Math.min(...valsForScale, 0);
-  const maxV = Math.max(...valsForScale, 100000);
-  const svgW = 680, svgH = 165, padL = 16, padR = 16, padT = 22, padB = 26;
-  const xAt = (i) => padL + (chartSnaps.length > 1 ? i * (svgW - padL - padR) / (chartSnaps.length - 1) : 0);
+  const rawMin = valsForScale.length ? Math.min(...valsForScale) : 0;
+  const rawMax = valsForScale.length ? Math.max(...valsForScale) : 100000;
+  const valSpan = Math.max(rawMax - rawMin, 100000);
+  const minV = rawMin - valSpan * 0.16;
+  const maxV = rawMax + valSpan * 0.16;
+
+  const stepX = 78;
+  const padL = 44, padR = 44, padT = 36, padB = 46;
+  const svgH = 265;
+  const svgW = Math.max(720, padL + padR + Math.max(1, chartSnaps.length - 1) * stepX);
+  const xAt = (i) => padL + (chartSnaps.length > 1 ? i * (svgW - padL - padR) / (chartSnaps.length - 1) : (svgW - padL - padR) / 2);
   const yAt = (v) => svgH - padB - ((v - minV) / Math.max(1, maxV - minV)) * (svgH - padT - padB);
+
   const rubLine = chartSnaps.map((p, i) => `${i===0?'M':'L'}${xAt(i).toFixed(1)},${yAt(p.rub).toFixed(1)}`).join(' ');
   const totPts = chartSnaps.map((p, i) => ({ x: xAt(i), y: yAt(p.totalNet), p })).filter(o => o.p.fxRub !== null);
   const totLine = totPts.map((o, i) => `${i===0?'M':'L'}${o.x.toFixed(1)},${o.y.toFixed(1)}`).join(' ');
+
+  const gridLines = [0, 0.33, 0.66, 1].map(frac => {
+    const gy = padT + frac * (svgH - padT - padB);
+    return `<line x1="${padL - 12}" y1="${gy.toFixed(1)}" x2="${svgW - padR + 12}" y2="${gy.toFixed(1)}" stroke="currentColor" opacity="0.09" stroke-dasharray="3,4"/>`;
+  }).join('');
+
+  const pointsSvg = chartSnaps.map((p, i) => {
+    const x = xAt(i);
+    const yRub = yAt(p.rub);
+    const hasTot = p.fxRub !== null;
+    const yTot = hasTot ? yAt(p.totalNet) : yRub;
+
+    // Smart vertical label placement so Total (blue) and Rubles (green) never collide
+    let totLblY = yTot - 10;
+    let rubLblY = yRub + 16;
+    if (hasTot) {
+      if (yRub < yTot) {
+        rubLblY = yRub - 10;
+        totLblY = yTot + 16;
+      } else {
+        totLblY = yTot - 10;
+        rubLblY = yRub + 16;
+        if (rubLblY > svgH - padB - 2) {
+          if (yRub - yTot > 32) rubLblY = yRub - 10;
+          else rubLblY = svgH - padB - 2;
+        }
+      }
+    } else {
+      rubLblY = yRub - 10;
+      if (rubLblY < padT - 4) rubLblY = yRub + 16;
+    }
+
+    const tipParts = [
+      `Снимок #${p.num} от ${fmtFullDateRu(p.date)}`,
+      hasTot ? `Общий капитал: ${fmtRub(p.totalNet)}` : null,
+      `Рубли на руках: ${fmtRub(p.rub)}`,
+      hasTot ? `Валюта: ${fmtRub(p.fxRub)}` : null,
+      p.dNet !== null ? `Дельта: ${p.dNet>=0?'+':''}${fmtRub(p.dNet)}` : null
+    ].filter(Boolean).join('\n');
+
+    return `<g class="sav-pt ${i===chartSnaps.length-1?'active':''}" data-sc-idx="${i}">
+      <title>${esc(tipParts)}</title>
+      <rect x="${(x - stepX / 2).toFixed(1)}" y="0" width="${stepX}" height="${svgH}" fill="transparent"/>
+      <line class="sav-guide" x1="${x.toFixed(1)}" y1="${padT - 8}" x2="${x.toFixed(1)}" y2="${svgH - padB + 4}"/>
+      <circle class="sav-dot-rub" cx="${x.toFixed(1)}" cy="${yRub.toFixed(1)}" r="3.6" fill="#10b981"/>
+      <text class="money" x="${x.toFixed(1)}" y="${rubLblY.toFixed(1)}" text-anchor="middle" font-size="10" font-weight="700" fill="#10b981">${esc(fmtCompactRub(p.rub))}</text>
+      ${hasTot ? `
+        <circle class="sav-dot-tot" cx="${x.toFixed(1)}" cy="${yTot.toFixed(1)}" r="4" fill="#3b82f6"/>
+        <text class="money" x="${x.toFixed(1)}" y="${totLblY.toFixed(1)}" text-anchor="middle" font-size="10.5" font-weight="800" fill="#3b82f6">${esc(fmtCompactRub(p.totalNet))}</text>
+      ` : ''}
+      <text x="${x.toFixed(1)}" y="${svgH - 22}" text-anchor="middle" font-size="10" font-weight="600" fill="currentColor">${esc(fmtShortDateRu(p.date))}</text>
+      <text x="${x.toFixed(1)}" y="${svgH - 8}" text-anchor="middle" font-size="9" fill="currentColor" opacity="0.6">#${p.num}</text>
+    </g>`;
+  }).join('');
 
   $('mainView').innerHTML = `
     <div class="phead">
       <div>
         <div class="ptitle">${esc((getNavMeta('savings')||{}).icon||'🏦')} ${esc((getNavMeta('savings')||{}).label||'Накопления')} и чистый капитал</div>
-        <div class="mut" style="font-size:12px">Снимки остатков по счетам, картам, наличным и валюте (${snaps.length} снимков)</div>
+        <div class="mut" style="font-size:12px">Снимки остатков по счетам, картам, наличным и валюте (${snaps.length} снимков • Сейф КУБ: <b class="money">${fmtRub(kubLiveBal)}</b>)</div>
       </div>
       <div class="tbar">
         <button id="sAccsBtn" class="btn btn-out btn-sm">📋 Счета (${accs.length})</button>
@@ -4337,7 +4795,7 @@ function renderSavings() {
       <div class="kpi">
         <div class="klbl">Рублёвые счета (за выч. долга)</div>
         <div class="kval money ${lastT.rub>=0?'pos':'neg'}">${fmtRub(lastT.rub)}</div>
-        <div class="ksub">Снимок от ${last ? esc(last.date) : '—'}</div>
+        <div class="ksub">Снимок от ${last ? esc(fmtFullDateRu(last.date)) : '—'}</div>
       </div>
       <div class="kpi">
         <div class="klbl">Валютная часть по курсу</div>
@@ -4354,24 +4812,27 @@ function renderSavings() {
     ${chartSnaps.length > 1 ? `
       <div class="card">
         <div class="chead">
-          <div class="ctitle">Динамика капитала (последние ${chartSnaps.length} снимков)</div>
-          <div style="font-size:12px"><span style="color:#2563eb;font-weight:700">● Общий (с валютой)</span> &nbsp; <span style="color:#10b981;font-weight:700">● Рубли на руках</span></div>
+          <div class="ctitle">Динамика капитала (${STATE.savingsChartAll ? `все ${chartSnaps.length}` : `последние ${chartSnaps.length}`} снимков)</div>
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:12px">
+            <span><span style="color:#3b82f6;font-weight:700">● Общий (с валютой)</span> &nbsp; <span style="color:#10b981;font-weight:700">● Рубли на руках</span></span>
+            ${pts.length > 18 ? `<button id="sChartToggleAll" class="btn btn-out btn-xs">${STATE.savingsChartAll ? 'Последние 18' : `Показать все (${pts.length})`}</button>` : ''}
+          </div>
         </div>
-        <svg viewBox="0 0 ${svgW} ${svgH}" style="width:100%;max-width:760px;height:auto;display:block">
-          <path d="${rubLine}" fill="none" stroke="#10b981" stroke-width="2.5"/>
-          ${totLine ? `<path d="${totLine}" fill="none" stroke="#2563eb" stroke-width="2.5"/>` : ''}
-          ${chartSnaps.map((p, i) => `
-            <circle cx="${xAt(i).toFixed(1)}" cy="${yAt(p.rub).toFixed(1)}" r="3.2" fill="#10b981"/>
-            ${p.fxRub !== null ? `<circle cx="${xAt(i).toFixed(1)}" cy="${yAt(p.totalNet).toFixed(1)}" r="3.5" fill="#2563eb"/>` : ''}
-            ${(i % 2 === 0 || i === chartSnaps.length - 1) ? `<text x="${xAt(i).toFixed(1)}" y="${svgH-6}" text-anchor="middle" font-size="9.5" fill="currentColor">#${p.num}</text>` : ''}
-          `).join('')}
-        </svg>
+        <div class="sav-chart-info" id="sChartInfo"></div>
+        <div class="sav-chart-wrap" id="sChartWrap">
+          <svg viewBox="0 0 ${svgW} ${svgH}" width="${svgW}" height="${svgH}" style="min-width:100%;height:auto;display:block">
+            ${gridLines}
+            <path d="${rubLine}" fill="none" stroke="#10b981" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+            ${totLine ? `<path d="${totLine}" fill="none" stroke="#3b82f6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>` : ''}
+            ${pointsSvg}
+          </svg>
+        </div>
       </div>` : ''}
 
     ${last ? `
       <div class="card">
         <div class="chead">
-          <div class="ctitle">Текущий снимок №${last.num} (${esc(last.date)})</div>
+          <div class="ctitle">Текущий снимок №${last.num} (${esc(fmtFullDateRu(last.date))})</div>
           <button id="sEditLast" class="btn btn-out btn-xs">✏️ Редактировать</button>
         </div>
         <div class="twrap">
@@ -4382,8 +4843,15 @@ function renderSavings() {
                 const v = Number((last.values || {})[a.id]) || 0;
                 const pv = prev ? (Number((prev.values || {})[a.id]) || 0) : null;
                 const d = pv !== null ? round2(v - pv) : null;
+                const isKub = kubAcc && kubAcc.id === a.id;
+                const kubCalc = isKub ? calcKubAccountValue(a, snaps, null) : null;
+                const kubDiff = isKub ? round2(kubCalc.value - v) : 0;
                 return `<tr>
-                  <td class="c-main b">${esc(a.name)}</td>
+                  <td class="c-main b">
+                    ${esc(a.name)}
+                    ${isKub ? `<span class="bdg bdg-b" style="margin-left:5px" title="Автоматически подтягивается из «Сейф КУБ» при создании нового снимка">⚡ из КУБ (${kubCalc.sign<0?'−':'+'})</span>` : ''}
+                    ${isKub && Math.abs(kubDiff) > 0.01 ? `<div class="mut" style="font-size:11px;font-weight:500">Сейчас в Сейфе КУБ: <b class="money">${fmtRub(kubCalc.value)}</b></div>` : ''}
+                  </td>
                   <td data-lbl="Валюта"><span class="bdg">${esc(a.currency)}</span></td>
                   <td class="c-val tr b money ${v<0?'neg':''}">${fmtNum(v)}</td>
                   <td data-lbl="Изменение" class="tr money ${d>0?'pos':(d<0?'neg':'mut')}">${d !== null && d !== 0 ? (d>0?'+':'')+fmtNum(d) : '—'}</td>
@@ -4421,6 +4889,36 @@ function renderSavings() {
     </div>
   `;
 
+  if (chartSnaps.length > 1) {
+    const infoEl = $('sChartInfo');
+    const wrapEl = $('sChartWrap');
+    const showPointInfo = (idx) => {
+      const p = chartSnaps[idx];
+      if (!p || !infoEl) return;
+      document.querySelectorAll('.sav-pt').forEach(g => g.classList.toggle('active', Number(g.dataset.scIdx) === idx));
+      infoEl.innerHTML = `
+        <span><b>Снимок #${p.num}</b> • <span class="b">${esc(fmtFullDateRu(p.date))}</span></span>
+        <span style="display:flex;flex-wrap:wrap;gap:6px 14px">
+          ${p.fxRub !== null ? `<span>Общий: <b class="money" style="color:#3b82f6">${fmtRub(p.totalNet)}</b></span>` : ''}
+          <span>Рубли: <b class="money pos">${fmtRub(p.rub)}</b></span>
+          ${p.fxRub !== null ? `<span class="mut">Валюта: <b class="money">${fmtRub(p.fxRub)}</b></span>` : ''}
+          ${p.dNet !== null ? `<span class="${p.dNet>=0?'pos':'neg'} b money">${p.dNet>=0?'+':''}${fmtRub(p.dNet)}</span>` : ''}
+        </span>
+      `;
+    };
+    showPointInfo(chartSnaps.length - 1);
+    document.querySelectorAll('.sav-pt').forEach(g => {
+      const idx = Number(g.dataset.scIdx);
+      g.addEventListener('mouseenter', () => showPointInfo(idx));
+      g.addEventListener('click', () => showPointInfo(idx));
+    });
+    if (wrapEl) wrapEl.scrollLeft = wrapEl.scrollWidth;
+    if ($('sChartToggleAll')) $('sChartToggleAll').onclick = () => {
+      STATE.savingsChartAll = !STATE.savingsChartAll;
+      renderSavings();
+    };
+  }
+
   bindCardModeToggles(() => renderSavings());
   $('sNewSnap').onclick = () => openSnapshotModal(null);
   $('sAccsBtn').onclick = () => openAccountsModal();
@@ -4441,24 +4939,113 @@ function openSnapshotModal(snap) {
   const snaps = STATE.db.savings.snapshots || [];
   const base = snap || snaps[snaps.length - 1] || { values: {}, usdRate: 83, eurRate: 93 };
   const nextNum = snap ? snap.num : (snaps.reduce((m, x) => Math.max(m, x.num || 0), 0) + 1);
+  const initDate = snap ? snap.date : todayIso();
+  const kubAcc = findKubSavingsAccount(accs);
+  let activeKubSign = kubAcc ? getKubAccountSign(kubAcc, snaps) : -1;
+  const initKubBal = getKubSafeBalance(initDate);
+  const initKubVal = round2(activeKubSign * initKubBal);
 
   openModal(snap ? `Редактировать снимок №${snap.num}` : `Новый снимок №${nextNum}`, `
     <div class="frow">
-      <div class="fld"><label>Дата снимка</label><input id="snDate" type="date" class="inp" value="${esc(snap ? snap.date : todayIso())}"></div>
+      <div class="fld"><label>Дата снимка</label><input id="snDate" type="date" class="inp" value="${esc(initDate)}"></div>
       <div class="fld"><label>Курсы валют (опц.)</label><button id="snFetchCbr" type="button" class="btn btn-out btn-bl">🌐 Подгрузить ЦБ РФ</button></div>
     </div>
     <div class="frow">
       <div class="fld"><label>Курс USD (₽)</label><input id="snUsd" type="number" step="0.01" class="inp" value="${base.usdRate || ''}"></div>
       <div class="fld"><label>Курс EUR (₽)</label><input id="snEur" type="number" step="0.01" class="inp" value="${base.eurRate || ''}"></div>
     </div>
+    ${!kubAcc ? `
+      <div class="sn-kub-banner">
+        <span>🔐 Остаток «Сейф КУБ» на ${esc(fmtFullDateRu(initDate))}: <b class="money">${fmtRub(initKubBal)}</b> (счёт КУБ не найден)</span>
+        <div class="sn-kub-acts">
+          <button type="button" id="snAddKubDebt" class="btn btn-out btn-xs">＋ Счёт «Долг Сейф КУБ» (−)</button>
+          <button type="button" id="snAddKubAsset" class="btn btn-out btn-xs">＋ Счёт «Сейф КУБ» (+)</button>
+        </div>
+      </div>
+    ` : ''}
     <div style="font-size:12px;color:var(--mut);margin:6px 0 8px">Поддерживаются формулы сложения в любом счёте (напр. <code>20000+150000</code>, долг со знаком <code>-</code>):</div>
-    ${accs.map(a => `
-      <div class="fld">
+    ${accs.map(a => {
+      const isKub = kubAcc && kubAcc.id === a.id;
+      const val = (!snap && isKub)
+        ? initKubVal
+        : ((base.values && base.values[a.id] !== undefined) ? base.values[a.id] : '');
+      if (isKub) {
+        const initHint = !snap
+          ? `Сейф КУБ на ${fmtFullDateRu(initDate)}: ${fmtRub(initKubBal)} → подставлено ${fmtRub(initKubVal)}`
+          : `Сейф КУБ на ${fmtFullDateRu(initDate)}: ${fmtRub(initKubBal)} (нажмите «🔄 Из КУБ» для обновления)`;
+        return `<div class="fld">
+          <div class="sn-kub-head">
+            <label>${esc(a.name)} (${esc(a.currency)}) <span class="bdg bdg-b">⚡ из Сейф КУБ</span></label>
+            <div class="sn-kub-acts">
+              <button type="button" id="snKubSign" class="btn btn-xs btn-out" title="Переключить знак (+ актив / − долг)">${activeKubSign < 0 ? 'Знак: −' : 'Знак: +'}</button>
+              <button type="button" id="snKubRefresh" class="btn btn-xs btn-out" title="Подтянуть актуальный остаток из Сейфа КУБ на дату снимка">🔄 Из КУБ</button>
+            </div>
+          </div>
+          <input class="inp sn-acc-inp" id="snKubInp" data-aid="${esc(a.id)}" value="${esc(val)}" placeholder="0">
+          <div class="chint" id="snKubHint">${esc(initHint)}</div>
+        </div>`;
+      }
+      return `<div class="fld">
         <label>${esc(a.name)} (${esc(a.currency)})</label>
-        <input class="inp sn-acc-inp" data-aid="${esc(a.id)}" value="${(base.values && base.values[a.id] !== undefined) ? base.values[a.id] : ''}" placeholder="0">
-      </div>`).join('')}
+        <input class="inp sn-acc-inp" data-aid="${esc(a.id)}" value="${esc(val)}" placeholder="0">
+      </div>`;
+    }).join('')}
     <div class="mfoot"><button id="snSave" class="btn btn-pri">Сохранить снимок</button></div>
   `, (close) => {
+    let kubUserEdited = !!snap;
+    const applyKubForCurrentDate = (force = false) => {
+      if (!kubAcc || !$('snKubInp')) return;
+      const dt = $('snDate').value || todayIso();
+      const rawBal = getKubSafeBalance(dt);
+      const signedVal = round2(activeKubSign * rawBal);
+      if (force || !kubUserEdited) {
+        $('snKubInp').value = signedVal;
+        if (force) kubUserEdited = false;
+      }
+      if ($('snKubSign')) $('snKubSign').textContent = activeKubSign < 0 ? 'Знак: −' : 'Знак: +';
+      if ($('snKubHint')) {
+        $('snKubHint').textContent = !kubUserEdited
+          ? `Сейф КУБ на ${fmtFullDateRu(dt)}: ${fmtRub(rawBal)} → подставлено ${fmtRub(signedVal)}`
+          : `Сейф КУБ на ${fmtFullDateRu(dt)}: ${fmtRub(rawBal)} (изменено вручную — нажмите «🔄 Из КУБ» для сброса)`;
+      }
+    };
+
+    if ($('snKubInp')) {
+      $('snKubInp').addEventListener('input', () => {
+        kubUserEdited = true;
+        applyKubForCurrentDate(false);
+      });
+    }
+    if ($('snDate')) {
+      $('snDate').addEventListener('change', () => applyKubForCurrentDate(false));
+    }
+    if ($('snKubRefresh')) {
+      $('snKubRefresh').onclick = () => {
+        applyKubForCurrentDate(true);
+        toast('Остаток подтянут из Сейфа КУБ');
+      };
+    }
+    if ($('snKubSign')) {
+      $('snKubSign').onclick = () => {
+        activeKubSign = activeKubSign < 0 ? 1 : -1;
+        applyKubForCurrentDate(true);
+      };
+    }
+
+    const createQuickKubAcc = async (asDebt) => {
+      const nm = asDebt ? 'Долг Сейф КУБ' : 'Сейф КУБ';
+      STATE.db.savings.accounts.push({
+        id: genId('acc'), name: nm, currency: 'RUB',
+        isDebt: asDebt, linkSource: 'kubSafe', kubSign: asDebt ? -1 : 1
+      });
+      await saveVault();
+      close();
+      openSnapshotModal(snap);
+      toast(`Добавлен счёт «${nm}» с автоподстановкой из Сейфа КУБ`);
+    };
+    if ($('snAddKubDebt')) $('snAddKubDebt').onclick = () => createQuickKubAcc(true);
+    if ($('snAddKubAsset')) $('snAddKubAsset').onclick = () => createQuickKubAcc(false);
+
     $('snFetchCbr').onclick = async () => {
       if (navigator.onLine === false) { toast('Вы в автономном режиме — введите курсы вручную', 'warn'); return; }
       try {
@@ -4480,6 +5067,10 @@ function openSnapshotModal(snap) {
         if (!r.ok) { toast('Ошибка формулы в счёте', 'err'); return; }
         vals[inp.dataset.aid] = r.value;
       }
+      if (kubAcc) {
+        kubAcc.kubSign = activeKubSign;
+        if (kubAcc.linkSource === undefined) kubAcc.linkSource = 'kubSafe';
+      }
       const obj = {
         id: snap ? snap.id : genId('snp'),
         num: nextNum,
@@ -4497,27 +5088,74 @@ function openSnapshotModal(snap) {
 
 function openAccountsModal() {
   const accs = STATE.db.savings.accounts || [];
+  const snaps = STATE.db.savings.snapshots || [];
+  const kubAcc = findKubSavingsAccount(accs);
   openModal('Управление счетами накоплений', `
     <div class="twrap" style="margin-bottom:12px">
       <table>
-        <thead><tr><th>Название</th><th>Валюта</th><th></th></tr></thead>
+        <thead><tr><th>Название</th><th>Валюта</th><th>Авто-КУБ</th><th></th></tr></thead>
         <tbody>
-          ${accs.map(a => `<tr><td>${esc(a.name)}</td><td>${esc(a.currency)}</td><td class="tr"><button class="btn btn-xs btn-out" data-adel="${esc(a.id)}">🗑</button></td></tr>`).join('')}
+          ${accs.map(a => {
+            const isKub = kubAcc && kubAcc.id === a.id;
+            const sign = isKub ? getKubAccountSign(a, snaps) : -1;
+            return `<tr>
+              <td class="b">${esc(a.name)}</td>
+              <td><span class="bdg">${esc(a.currency)}</span></td>
+              <td>
+                ${a.currency === 'RUB' ? (isKub
+                  ? `<button class="btn btn-xs btn-pri" data-akub-sign="${esc(a.id)}" title="Нажмите, чтобы переключить знак (+/−)">⚡ КУБ (${sign<0?'−':'+'})</button>
+                     <button class="btn btn-xs btn-out" data-akub-off="${esc(a.id)}" title="Отвязать от Сейфа КУБ">✕</button>`
+                  : `<button class="btn btn-xs btn-out" data-akub-on="${esc(a.id)}" title="Привязать автоподстановку остатка из Сейфа КУБ">Привязать</button>`)
+                  : '<span class="mut">—</span>'}
+              </td>
+              <td class="tr"><button class="btn btn-xs btn-out" data-adel="${esc(a.id)}">🗑</button></td>
+            </tr>`;
+          }).join('')}
         </tbody>
       </table>
     </div>
     <div class="frow">
-      <div class="fld"><label>Новый счёт</label><input id="naName" class="inp" placeholder="Вклад Сбер, Нал..."></div>
+      <div class="fld"><label>Новый счёт</label><input id="naName" class="inp" placeholder="Вклад Сбер, Нал, Сейф КУБ..."></div>
       <div class="fld"><label>Валюта</label><select id="naCur" class="inp"><option>RUB</option><option>USD</option><option>EUR</option></select></div>
     </div>
+    <label class="chk"><input type="checkbox" id="naKub"> Автоматически подтягивать остаток из «Сейф КУБ»</label>
+    <label class="chk hidden" id="naKubDebtWrap"><input type="checkbox" id="naKubDebt" checked> Подставлять со знаком «−» (как долг / чужие деньги в кассе)</label>
     <button id="naAdd" class="btn btn-pri btn-sm">+ Добавить счёт</button>
   `, (close) => {
+    $('naKub').onchange = (e) => $('naKubDebtWrap').classList.toggle('hidden', !e.target.checked);
     $('naAdd').onclick = async () => {
       const nm = $('naName').value.trim();
       if (!nm) return;
-      STATE.db.savings.accounts.push({ id: genId('acc'), name: nm, currency: $('naCur').value, isDebt: nm.toLowerCase().includes('долг') });
+      const linkKub = $('naKub').checked && $('naCur').value === 'RUB';
+      if (linkKub) accs.forEach(x => { if (x.linkSource === 'kubSafe') delete x.linkSource; });
+      const isDebt = linkKub ? $('naKubDebt').checked : nm.toLowerCase().includes('долг');
+      const accObj = { id: genId('acc'), name: nm, currency: $('naCur').value, isDebt };
+      if (linkKub) { accObj.linkSource = 'kubSafe'; accObj.kubSign = isDebt ? -1 : 1; }
+      STATE.db.savings.accounts.push(accObj);
       await saveVault(); close(); openAccountsModal(); renderSavings();
     };
+    document.querySelectorAll('[data-akub-on]').forEach(b => b.onclick = async () => {
+      const target = accs.find(x => x.id === b.dataset.akubOn);
+      if (!target) return;
+      accs.forEach(x => { if (x.linkSource === 'kubSafe') delete x.linkSource; });
+      target.linkSource = 'kubSafe';
+      target.kubSign = getKubAccountSign(target, snaps);
+      await saveVault(); close(); openAccountsModal(); renderSavings();
+      toast(`Счёт «${target.name}» привязан к Сейфу КУБ`);
+    });
+    document.querySelectorAll('[data-akub-sign]').forEach(b => b.onclick = async () => {
+      const target = accs.find(x => x.id === b.dataset.akubSign);
+      if (!target) return;
+      target.linkSource = 'kubSafe';
+      target.kubSign = getKubAccountSign(target, snaps) < 0 ? 1 : -1;
+      await saveVault(); close(); openAccountsModal(); renderSavings();
+    });
+    document.querySelectorAll('[data-akub-off]').forEach(b => b.onclick = async () => {
+      const target = accs.find(x => x.id === b.dataset.akubOff);
+      if (!target) return;
+      target.linkSource = 'none';
+      await saveVault(); close(); openAccountsModal(); renderSavings();
+    });
     document.querySelectorAll('[data-adel]').forEach(b => b.onclick = async () => {
       if (!confirm('Удалить счёт из списка?')) return;
       STATE.db.savings.accounts = accs.filter(x => x.id !== b.dataset.adel);
@@ -4525,7 +5163,6 @@ function openAccountsModal() {
     });
   });
 }
-
 
 /* ==================== DYNAMIC SIDEBAR, MOBILE MENU & TABLE MANAGER ==================== */
 const EMOJI_CHOICES = ['📋','🏠','🔧','🚗','🚙','📈','✈️','🎓','💊','🎁','🏦','🛒','💳','💰','📁','🧰','⚡','💻','🐶','🧾'];
@@ -6506,7 +7143,7 @@ function renderSettings() {
   $('mainView').innerHTML = `
     <div class="phead">
       <div>
-        <div class="ptitle">⚙️ Настройки, автономность и защита <span class="bdg bdg-b" style="vertical-align:middle">v4.6</span></div>
+        <div class="ptitle">⚙️ Настройки, автономность и защита <span class="bdg bdg-b" style="vertical-align:middle">v4.8</span></div>
         <div class="mut" style="font-size:12px">Локальная работа без интернета, облако Dropbox, экспорт Excel и смена мастер-пароля</div>
       </div>
     </div>
