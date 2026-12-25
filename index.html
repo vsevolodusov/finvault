@@ -383,6 +383,30 @@ tr.row-mismatch-sub td:first-child{box-shadow:inset 3px 0 0 var(--red)}
 [data-theme="dark"] .col-calc{background:rgba(16,185,129,.10)}
 .inc-legend{display:flex;flex-wrap:wrap;gap:8px 14px;font-size:11.5px;color:var(--mut);margin-bottom:10px;padding:8px 10px;border-radius:8px;background:var(--alt);border:1px solid var(--brd);align-items:center}
 .inc-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--red);margin-left:5px;vertical-align:middle}
+
+/* === v4.5: FIRM ROW SELECTION, COPY & FILTER/SELECTION SUMMARY BAR === */
+tr.row-selected td{background:var(--pris)!important}
+tr.row-selected.settled td{background:linear-gradient(90deg,var(--pris),var(--grns))!important}
+tr.row-selected td:first-child{box-shadow:inset 3px 0 0 var(--pri)}
+.f-mob-lbl{display:none;font-size:12px;font-weight:600;color:var(--mut)}
+.firm-sumbar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border-radius:10px;background:var(--alt);border:1px solid var(--brd);margin-bottom:10px}
+.firm-sumbar.has-sel{background:var(--pris);border-color:rgba(37,99,235,.35)}
+.firm-sum-groups{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center}
+.firm-sum-grp{display:flex;flex-direction:column;gap:2px}
+.firm-sum-lbl{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.03em;color:var(--mut)}
+.firm-sumbar.has-sel .firm-sum-grp.is-sel .firm-sum-lbl{color:var(--pri)}
+.firm-sum-vals{display:flex;flex-wrap:wrap;gap:6px 12px;font-size:13px;align-items:baseline}
+.firm-sum-acts{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.firm-sum-div{width:1px;height:30px;background:var(--brd)}
+@media(max-width:680px){
+  body.card-mode .f-mob-lbl{display:inline}
+  body.card-mode table.tbl-cards tr.row-selected{border-color:var(--pri);background:var(--pris)}
+  body.card-mode table.tbl-cards tr.row-selected.settled{background:var(--grns);border-color:var(--pri);box-shadow:inset 3px 0 0 var(--pri)}
+  .firm-sum-div{display:none}
+  .firm-sumbar{padding:9px 10px}
+  .firm-sum-acts{width:100%}
+  .firm-sum-acts .btn{flex:1 1 auto}
+}
 </style>
 </head>
 <body>
@@ -390,7 +414,7 @@ tr.row-mismatch-sub td:first-child{box-shadow:inset 3px 0 0 var(--red)}
   <div class="lock-box">
     <div class="lock-top">
       <div class="lock-ico">₽</div>
-      <div><div style="font-size:20px;font-weight:800">FinVault</div><div style="font-size:12px;color:#94a3b8">Единая зашифрованная база • AES-256-GCM • v4.4</div></div>
+      <div><div style="font-size:20px;font-weight:800">FinVault</div><div style="font-size:12px;color:#94a3b8">Единая зашифрованная база • AES-256-GCM • v4.5</div></div>
     </div>
     <div id="unlockView" class="hidden">
       <div id="quickUnlockBox" class="hidden" style="margin-bottom:10px">
@@ -512,7 +536,12 @@ const STATE = {
   kubCat: 'all',
   kubSearch: '',
   firmFilter: 'all',
+  firmYear: 'all',
+  firmMonth: 'all',
+  firmType: 'all',
+  firmVat: 'all',
   firmSearch: '',
+  firmSelected: [],
   carFilter: 'all',
   carSearch: '',
   ctYear: 'all',
@@ -3320,8 +3349,55 @@ function calcFirmVat(item) {
   return round2(item.amount * rate / (100 + rate));
 }
 
-function renderFirm() {
+async function copyTextToClipboard(text) {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {}
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.left = '-9999px';
+    ta.style.top = '0';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+function buildFirmClipboardTsv(rows) {
+  const numExcel = (v) => (Number(v) || 0).toFixed(2).replace('.', ',');
+  const cleanCell = (v) => String(v == null ? '' : v).replace(/[\t\r\n]+/g, ' ').trim();
+  const header = ['Дата', 'Агент / Назначение', 'Тип', 'Сумма', 'НДС', 'Компенс. НДС', 'Списан'].join('\t');
+  const body = rows.map(x => [
+    cleanCell(x.date),
+    cleanCell(x.agent),
+    cleanCell(x.type),
+    numExcel(x.amount),
+    x.hasVat ? ((x.vatRate || 20) + '%') : 'нет',
+    numExcel(calcFirmVat(x)),
+    x.writtenOff ? 'да' : 'нет'
+  ].join('\t'));
+  const sumAmt = round2(rows.reduce((a, x) => a + (Number(x.amount) || 0), 0));
+  const sumVat = round2(rows.reduce((a, x) => a + calcFirmVat(x), 0));
+  const totalRow = [`ИТОГО (${rows.length})`, '', '', numExcel(sumAmt), '', numExcel(sumVat), ''].join('\t');
+  return [header, ...body, totalRow].join('\n');
+}
+
+function renderFirm(opts = {}) {
   const items = STATE.db.firmExpenses.items || [];
+  const itemIdSet = new Set(items.map(x => x.id));
+  STATE.firmSelected = (STATE.firmSelected || []).filter(id => itemIdSet.has(id));
+  const selSet = new Set(STATE.firmSelected);
+
   const totalSpend = round2(items.reduce((a, x) => a + (Number(x.amount) || 0), 0));
   const totalVat = round2(items.reduce((a, x) => a + calcFirmVat(x), 0));
   const openItems = items.filter(x => !x.writtenOff);
@@ -3329,13 +3405,38 @@ function renderFirm() {
   const openSpend = round2(openItems.reduce((a, x) => a + (Number(x.amount) || 0), 0));
   const kubVatPaid = round2((STATE.db.kubSafe || []).filter(x => x.category === 'Компенсация НДС').reduce((a, x) => a + x.expense, 0));
 
+  const years = [...new Set(items.map(x => (x.date || '').slice(0, 4)).filter(Boolean))].sort().reverse();
+  const types = [...new Set(items.map(x => (x.type || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ru'));
+
   const q = STATE.firmSearch.trim().toLowerCase();
   const filtered = items.filter(x => {
     if (STATE.firmFilter === 'open' && x.writtenOff) return false;
     if (STATE.firmFilter === 'settled' && !x.writtenOff) return false;
-    if (q && !`${x.date} ${x.agent} ${x.type}`.toLowerCase().includes(q)) return false;
+    if (STATE.firmYear !== 'all' && !(x.date || '').startsWith(STATE.firmYear)) return false;
+    if (STATE.firmMonth !== 'all') {
+      const mStr = (x.date || '').slice(5, 7);
+      if (mStr !== String(STATE.firmMonth).padStart(2, '0')) return false;
+    }
+    if (STATE.firmType !== 'all' && (x.type || '').trim() !== STATE.firmType) return false;
+    if (STATE.firmVat === 'yes' && !x.hasVat) return false;
+    if (STATE.firmVat === 'no' && x.hasVat) return false;
+    if (q && !`${x.date} ${x.agent} ${x.type} ${x.amount}`.toLowerCase().includes(q)) return false;
     return true;
   }).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+
+  const hasActiveFilter = STATE.firmFilter !== 'all' || STATE.firmYear !== 'all' || STATE.firmMonth !== 'all' || STATE.firmType !== 'all' || STATE.firmVat !== 'all' || !!q;
+
+  const filtSpend = round2(filtered.reduce((a, x) => a + (Number(x.amount) || 0), 0));
+  const filtVat = round2(filtered.reduce((a, x) => a + calcFirmVat(x), 0));
+  const filtOpenVat = round2(filtered.filter(x => !x.writtenOff).reduce((a, x) => a + calcFirmVat(x), 0));
+
+  const selItems = items.filter(x => selSet.has(x.id));
+  const selSpend = round2(selItems.reduce((a, x) => a + (Number(x.amount) || 0), 0));
+  const selVat = round2(selItems.reduce((a, x) => a + calcFirmVat(x), 0));
+  const selOpenCount = selItems.filter(x => !x.writtenOff).length;
+  const selInFilteredCount = filtered.filter(x => selSet.has(x.id)).length;
+  const allFilteredSelected = filtered.length > 0 && selInFilteredCount === filtered.length;
+  const someFilteredSelected = selInFilteredCount > 0 && selInFilteredCount < filtered.length;
 
   const c = STATE.db.firmExpenses.calculator || { D1:0,D2:0,D3:0,D4:0,R1:0,R2:0,R3:0,RU_NDS:0,RU:0,RK_NDS:0,RK:0,ZP1:0,ZP2:0,NDS:0.2,K1:1,K2:0.94 };
 
@@ -3343,7 +3444,7 @@ function renderFirm() {
     <div class="phead">
       <div>
         <div class="ptitle">${esc((getNavMeta('firm')||{}).icon||'🏢')} ${esc((getNavMeta('firm')||{}).label||'Через фирму')}</div>
-        <div class="mut" style="font-size:12px">Учёт НДС, списание чекбоксом вместо заливки цветом и калькулятор прибыли (Лист1)</div>
+        <div class="mut" style="font-size:12px">Учёт НДС, выбор и копирование строк, суммирование по фильтру и калькулятор прибыли (Лист1)</div>
       </div>
       <div class="tbar">
         ${openItems.length ? `<button id="fSettleAll" class="btn btn-out btn-sm">✅ Списать открытые (${openItems.length})</button>` : ''}
@@ -3374,7 +3475,7 @@ function renderFirm() {
       </div>
     </div>
 
-    <details class="card">
+    <details class="card" id="firmCalcDetails">
       <summary class="ctitle" style="cursor:pointer;list-style:none;display:flex;justify-content:space-between;align-items:center">
         <span>🧮 Калькулятор прибыли и компенсации НДС (Лист1)</span>
         <span class="mut" style="font-size:12px">Развернуть ▾</span>
@@ -3412,16 +3513,100 @@ function renderFirm() {
           <option value="open" ${STATE.firmFilter==='open'?'selected':''}>Не списанные (${openItems.length})</option>
           <option value="settled" ${STATE.firmFilter==='settled'?'selected':''}>Списанные (${items.length - openItems.length})</option>
         </select>
-        <input id="fSearch" class="inp" style="flex:1;min-width:160px" placeholder="Поиск по агенту, товару, типу..." value="${esc(STATE.firmSearch)}">
+        <select id="fYear" class="inp">
+          <option value="all">Все годы</option>
+          ${years.map(y => `<option value="${esc(y)}" ${STATE.firmYear===y?'selected':''}>${esc(y)}</option>`).join('')}
+        </select>
+        <select id="fMonth" class="inp">
+          <option value="all">Все месяцы</option>
+          ${MONTHS_RU.map((mn, i) => `<option value="${i+1}" ${String(STATE.firmMonth)===String(i+1)?'selected':''}>${mn}</option>`).join('')}
+        </select>
+        <select id="fType" class="inp">
+          <option value="all">Все типы</option>
+          ${types.map(t => `<option value="${esc(t)}" ${STATE.firmType===t?'selected':''}>${esc(t)}</option>`).join('')}
+        </select>
+        <select id="fVat" class="inp">
+          <option value="all" ${STATE.firmVat==='all'?'selected':''}>Любой НДС</option>
+          <option value="yes" ${STATE.firmVat==='yes'?'selected':''}>Только с НДС</option>
+          <option value="no" ${STATE.firmVat==='no'?'selected':''}>Без НДС</option>
+        </select>
+        <input id="fSearch" class="inp" style="flex:1;min-width:160px" placeholder="Поиск по агенту, товару, дате, сумме..." value="${esc(STATE.firmSearch)}">
+        ${hasActiveFilter ? '<button id="fReset" class="btn btn-out btn-sm">Сброс</button>' : ''}
       </div>
-      <div style="display:flex;justify-content:flex-end;margin-bottom:6px">${cardModeToggleHtml()}</div>
+
+      <div class="firm-sumbar ${selItems.length ? 'has-sel' : ''}">
+        <div class="firm-sum-groups">
+          <div class="firm-sum-grp">
+            <div class="firm-sum-lbl">${hasActiveFilter ? 'Σ По фильтру' : 'Σ В таблице'} (${filtered.length} из ${items.length})</div>
+            <div class="firm-sum-vals">
+              <span>Сумма: <b class="money">${fmtRub(filtSpend)}</b></span>
+              <span>НДС: <b class="money pos">${fmtRub(filtVat)}</b></span>
+              ${filtOpenVat !== filtVat ? `<span class="mut" style="font-size:12px">не спис. НДС: <b class="money">${fmtRub(filtOpenVat)}</b></span>` : ''}
+            </div>
+          </div>
+          ${selItems.length ? `
+            <div class="firm-sum-div"></div>
+            <div class="firm-sum-grp is-sel">
+              <div class="firm-sum-lbl">☑ Выбрано: ${selItems.length} шт.${selInFilteredCount !== selItems.length ? ` (в фильтре: ${selInFilteredCount})` : ''}</div>
+              <div class="firm-sum-vals">
+                <span>Сумма: <b class="money">${fmtRub(selSpend)}</b></span>
+                <span>НДС: <b class="money pos">${fmtRub(selVat)}</b></span>
+              </div>
+            </div>
+          ` : ''}
+        </div>
+        <div class="firm-sum-acts">
+          ${selItems.length ? `
+            <button id="fDupSel" class="btn btn-pri btn-xs" title="Создать копии выбранных строк в таблице">📑 Дублировать (${selItems.length})</button>
+            <button id="fCopyClip" class="btn btn-ok btn-xs" title="Скопировать выбранные строки и итог в буфер обмена (для Excel)">📋 В буфер (${selItems.length})</button>
+            <button id="fCalcFill" class="btn btn-out btn-xs" title="Подставить суммы выбранных строк в калькулятор РУ_НДС / РУ">🧮 В калькулятор</button>
+            <button id="fToggleSettleSel" class="btn btn-out btn-xs" title="${selOpenCount ? 'Отметить выбранные как списанные' : 'Снять отметку списания у выбранных'}">${selOpenCount ? '✅ Списать' : '↩ Не спис.'}</button>
+            <button id="fClearSel" class="btn btn-out btn-xs" title="Снять выделение">✕ Снять</button>
+          ` : `
+            ${filtered.length ? `<button id="fSelFiltered" class="btn btn-out btn-xs" title="Выделить все отфильтрованные строки">☑ Выбрать фильтр (${filtered.length})</button>` : ''}
+            ${filtered.length ? `<button id="fCopyClip" class="btn btn-ok btn-xs" title="Скопировать отфильтрованные строки и итог в буфер обмена (для Excel)">📋 В буфер (${filtered.length})</button>` : ''}
+            ${filtered.length ? `<button id="fCalcFill" class="btn btn-out btn-xs" title="Подставить суммы по фильтру в калькулятор РУ_НДС / РУ">🧮 В калькулятор</button>` : ''}
+          `}
+        </div>
+      </div>
+
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;flex-wrap:wrap">
+        <div class="mut" style="font-size:11.5px">Отмечайте строки чекбоксом слева (☐) для суммирования или копирования</div>
+        ${cardModeToggleHtml()}
+      </div>
       <div class="twrap">
         <table class="tbl-cards">
-          <thead><tr><th style="width:42px">Спис.</th><th>Дата</th><th>Агент / Назначение</th><th>Тип</th><th class="tr">Сумма</th><th class="tr">НДС</th><th class="tr">Компенс. НДС</th><th style="width:70px"></th></tr></thead>
+          <thead>
+            <tr>
+              <th style="width:36px;text-align:center" title="Выбрать / снять все отфильтрованные строки">
+                <input type="checkbox" id="fSelAll" ${allFilteredSelected ? 'checked' : ''} style="width:17px;height:17px;accent-color:var(--pri);cursor:pointer;vertical-align:middle">
+              </th>
+              <th style="width:46px">Спис.</th>
+              <th>Дата</th>
+              <th>Агент / Назначение</th>
+              <th>Тип</th>
+              <th class="tr">Сумма</th>
+              <th class="tr">НДС</th>
+              <th class="tr">Компенс. НДС</th>
+              <th style="width:104px"></th>
+            </tr>
+          </thead>
           <tbody>
-            ${filtered.map(x => `
-              <tr class="${x.writtenOff?'settled':''}">
-                <td class="c-chk"><label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" ${x.writtenOff?'checked':''} data-f-chk="${esc(x.id)}" style="width:18px;height:18px;accent-color:var(--grn);cursor:pointer"></label></td>
+            ${filtered.length ? filtered.map(x => {
+              const isSel = selSet.has(x.id);
+              return `
+              <tr class="${x.writtenOff?'settled':''} ${isSel?'row-selected':''}">
+                <td class="c-chk" style="text-align:center">
+                  <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer" title="Выбрать строку для суммирования / копирования">
+                    <input type="checkbox" ${isSel?'checked':''} data-f-sel="${esc(x.id)}" style="width:17px;height:17px;accent-color:var(--pri);cursor:pointer">
+                    <span class="f-mob-lbl">Выбрать</span>
+                  </label>
+                </td>
+                <td data-lbl="Списан">
+                  <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer" title="Отметить как списанный">
+                    <input type="checkbox" ${x.writtenOff?'checked':''} data-f-chk="${esc(x.id)}" style="width:18px;height:18px;accent-color:var(--grn);cursor:pointer">
+                  </label>
+                </td>
                 <td data-lbl="Дата" style="white-space:nowrap">${esc(x.date)}</td>
                 <td class="c-main b">${esc(x.agent)}</td>
                 <td data-lbl="Тип"><span class="bdg">${esc(x.type)}</span></td>
@@ -3429,15 +3614,50 @@ function renderFirm() {
                 <td data-lbl="НДС" class="tr">${x.hasVat ? `<span class="bdg bdg-g">${x.vatRate||20}%</span>` : '<span class="bdg">нет</span>'}</td>
                 <td data-lbl="Компенс. НДС" class="tr money ${x.hasVat?'pos b':'mut'}">${fmtNum(calcFirmVat(x))}</td>
                 <td class="c-acts tr">
-                  <button class="btn btn-xs btn-out" data-f-edit="${esc(x.id)}">✏️</button>
-                  <button class="btn btn-xs btn-out" data-f-del="${esc(x.id)}">🗑</button>
+                  <button class="btn btn-xs btn-out" data-f-dup="${esc(x.id)}" title="Копировать (дублировать) строку">📑</button>
+                  <button class="btn btn-xs btn-out" data-f-edit="${esc(x.id)}" title="Редактировать">✏️</button>
+                  <button class="btn btn-xs btn-out" data-f-del="${esc(x.id)}" title="Удалить">🗑</button>
                 </td>
-              </tr>`).join('')}
+              </tr>`;
+            }).join('') : '<tr class="tbl-empty-row"><td colspan="9" class="mut">По текущему фильтру записей не найдено</td></tr>'}
+            ${filtered.length ? `
+              <tr class="tbl-sum-row" style="border-top:2px solid var(--brd);background:var(--alt)">
+                <td class="c-hide-empty"></td>
+                <td class="c-hide-empty"></td>
+                <td colspan="3" class="b">${hasActiveFilter ? 'Итого по фильтру' : 'Итого'} (${filtered.length} шт.)</td>
+                <td data-lbl="Сумма по фильтру" class="tr b money">${fmtRub(filtSpend)}</td>
+                <td class="c-hide-empty"></td>
+                <td data-lbl="НДС по фильтру" class="tr b money pos">${fmtRub(filtVat)}</td>
+                <td class="c-hide-empty"></td>
+              </tr>` : ''}
+            ${selItems.length ? `
+              <tr class="tbl-sum-row" style="background:var(--pris)">
+                <td class="c-hide-empty"></td>
+                <td class="c-hide-empty"></td>
+                <td colspan="3" class="b" style="color:var(--pri)">☑ Итого выбрано (${selItems.length} шт.)</td>
+                <td data-lbl="Сумма выбранных" class="tr b money" style="color:var(--pri)">${fmtRub(selSpend)}</td>
+                <td class="c-hide-empty"></td>
+                <td data-lbl="НДС выбранных" class="tr b money pos">${fmtRub(selVat)}</td>
+                <td class="c-hide-empty"></td>
+              </tr>` : ''}
           </tbody>
         </table>
       </div>
     </div>
   `;
+
+  if ($('fSelAll')) {
+    $('fSelAll').indeterminate = someFilteredSelected;
+    $('fSelAll').onchange = (e) => {
+      if (e.target.checked) {
+        filtered.forEach(x => selSet.add(x.id));
+      } else {
+        filtered.forEach(x => selSet.delete(x.id));
+      }
+      STATE.firmSelected = [...selSet];
+      renderFirm();
+    };
+  }
 
   const updateCalcUi = () => {
     const k = {};
@@ -3461,13 +3681,18 @@ function renderFirm() {
   document.querySelectorAll('.fci').forEach(inp => inp.addEventListener('input', updateCalcUi));
   updateCalcUi();
 
-  $('fcFillOpen').onclick = () => {
-    const openVatSum = round2(openItems.filter(x => x.hasVat).reduce((a,x)=>a+x.amount,0));
-    const openNoVatSum = round2(openItems.filter(x => !x.hasVat).reduce((a,x)=>a+x.amount,0));
-    document.querySelector('[data-ck="RU_NDS"]').value = openVatSum;
-    document.querySelector('[data-ck="RU"]').value = openNoVatSum;
+  const fillCalcWithRows = (rows, label) => {
+    const vatSum = round2(rows.filter(x => x.hasVat).reduce((a, x) => a + (Number(x.amount) || 0), 0));
+    const noVatSum = round2(rows.filter(x => !x.hasVat).reduce((a, x) => a + (Number(x.amount) || 0), 0));
+    document.querySelector('[data-ck="RU_NDS"]').value = vatSum;
+    document.querySelector('[data-ck="RU"]').value = noVatSum;
     updateCalcUi();
+    const det = $('firmCalcDetails');
+    if (det) { det.open = true; det.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }
+    toast(`В калькулятор (${label}): с НДС ${fmtRub(vatSum)}, без НДС ${fmtRub(noVatSum)}`);
   };
+
+  $('fcFillOpen').onclick = () => fillCalcWithRows(openItems, 'несписанные');
   $('fcSave').onclick = async () => {
     STATE.db.firmExpenses.calculator = updateCalcUi();
     await saveVault(); toast('Параметры калькулятора сохранены');
@@ -3475,16 +3700,77 @@ function renderFirm() {
 
   bindCardModeToggles(() => renderFirm());
   $('fFilter').onchange = (e) => { STATE.firmFilter = e.target.value; renderFirm(); };
-  $('fSearch').oninput = (e) => { STATE.firmSearch = e.target.value; renderFirm(); };
+  $('fYear').onchange = (e) => { STATE.firmYear = e.target.value; renderFirm(); };
+  $('fMonth').onchange = (e) => { STATE.firmMonth = e.target.value; renderFirm(); };
+  $('fType').onchange = (e) => { STATE.firmType = e.target.value; renderFirm(); };
+  $('fVat').onchange = (e) => { STATE.firmVat = e.target.value; renderFirm(); };
+  $('fSearch').oninput = (e) => {
+    const pos = { start: e.target.selectionStart, end: e.target.selectionEnd };
+    STATE.firmSearch = e.target.value;
+    renderFirm({ keepSearchFocus: pos });
+  };
+  if (opts.keepSearchFocus && $('fSearch')) {
+    const inp = $('fSearch');
+    inp.focus();
+    try { inp.setSelectionRange(opts.keepSearchFocus.start, opts.keepSearchFocus.end); } catch {}
+  }
+  if ($('fReset')) $('fReset').onclick = () => {
+    STATE.firmFilter = 'all'; STATE.firmYear = 'all'; STATE.firmMonth = 'all';
+    STATE.firmType = 'all'; STATE.firmVat = 'all'; STATE.firmSearch = '';
+    renderFirm();
+  };
+
+  if ($('fSelFiltered')) $('fSelFiltered').onclick = () => {
+    filtered.forEach(x => selSet.add(x.id));
+    STATE.firmSelected = [...selSet];
+    renderFirm();
+  };
+  if ($('fClearSel')) $('fClearSel').onclick = () => {
+    STATE.firmSelected = [];
+    renderFirm();
+  };
+  if ($('fDupSel')) $('fDupSel').onclick = () => openFirmDuplicateModal(selItems);
+  if ($('fCopyClip')) $('fCopyClip').onclick = async () => {
+    const targetRows = selItems.length ? selItems : filtered;
+    if (!targetRows.length) return;
+    const tsv = buildFirmClipboardTsv(targetRows);
+    const ok = await copyTextToClipboard(tsv);
+    if (ok) toast(`Скопировано в буфер: ${targetRows.length} стр. + итого (готово для Excel)`);
+    else toast('Не удалось скопировать в буфер обмена', 'err');
+  };
+  if ($('fCalcFill')) $('fCalcFill').onclick = () => {
+    const targetRows = selItems.length ? selItems : filtered;
+    fillCalcWithRows(targetRows, selItems.length ? `выбрано ${selItems.length}` : `фильтр ${filtered.length}`);
+  };
+  if ($('fToggleSettleSel')) $('fToggleSettleSel').onclick = async () => {
+    const targetVal = selOpenCount > 0;
+    const actionLabel = targetVal ? 'отметить как списанные' : 'снять отметку списания у';
+    if (!confirm(`${actionLabel.charAt(0).toUpperCase() + actionLabel.slice(1)} ${selItems.length} выбранных строк?`)) return;
+    selItems.forEach(x => { x.writtenOff = targetVal; });
+    await saveVault();
+    renderFirm();
+    toast(targetVal ? `Списано строк: ${selItems.length}` : `Снято списание: ${selItems.length}`);
+  };
+
   $('fAdd').onclick = () => openFirmModal(null);
   if ($('fSettleAll')) $('fSettleAll').onclick = async () => {
     if (!confirm(`Отметить все ${openItems.length} открытых записей (НДС ${fmtRub(openVat)}) как списанные?`)) return;
     openItems.forEach(x => { x.writtenOff = true; });
     await saveVault(); renderFirm(); toast('Все открытые позиции списаны');
   };
+  document.querySelectorAll('[data-f-sel]').forEach(chk => chk.onchange = () => {
+    if (chk.checked) selSet.add(chk.dataset.fSel);
+    else selSet.delete(chk.dataset.fSel);
+    STATE.firmSelected = [...selSet];
+    renderFirm();
+  });
   document.querySelectorAll('[data-f-chk]').forEach(chk => chk.onchange = async () => {
     const it = items.find(x => x.id === chk.dataset.fChk);
     if (it) { it.writtenOff = chk.checked; await saveVault(); renderFirm(); }
+  });
+  document.querySelectorAll('[data-f-dup]').forEach(b => b.onclick = () => {
+    const it = items.find(x => x.id === b.dataset.fDup);
+    if (it) openFirmModal(null, it);
   });
   document.querySelectorAll('[data-f-edit]').forEach(b => b.onclick = () => {
     const it = items.find(x => x.id === b.dataset.fEdit);
@@ -3492,26 +3778,98 @@ function renderFirm() {
   });
   document.querySelectorAll('[data-f-del]').forEach(b => b.onclick = async () => {
     if (!confirm('Удалить запись?')) return;
-    STATE.db.firmExpenses.items = items.filter(x => x.id !== b.dataset.fDel);
+    const delId = b.dataset.fDel;
+    STATE.db.firmExpenses.items = items.filter(x => x.id !== delId);
+    STATE.firmSelected = (STATE.firmSelected || []).filter(id => id !== delId);
     await saveVault(); renderFirm();
   });
 }
 
-function openFirmModal(item) {
-  const defRate = item ? (item.vatRate || 20) : (STATE.db.settings.defaultVatRate || 20);
-  openModal(item ? 'Редактировать покупку через фирму' : 'Новая покупка через фирму', `
+function openFirmDuplicateModal(rows) {
+  if (!rows || !rows.length) return;
+  const sumAmt = round2(rows.reduce((a, x) => a + (Number(x.amount) || 0), 0));
+  const sumVat = round2(rows.reduce((a, x) => a + calcFirmVat(x), 0));
+  openModal(`📑 Дублировать выбранные строки (${rows.length})`, `
+    <div class="lstat" style="margin-top:0;margin-bottom:12px;background:var(--pris);color:var(--txt);border-color:rgba(37,99,235,.3)">
+      Выбрано: <b>${rows.length} шт.</b> • Сумма: <b class="money">${fmtRub(sumAmt)}</b> • НДС: <b class="money pos">${fmtRub(sumVat)}</b>
+    </div>
+    <div class="fld">
+      <label>Дата для создаваемых копий</label>
+      <select id="fdDateMode" class="inp">
+        <option value="custom" selected>Указать единую дату (по умолчанию сегодня)</option>
+        <option value="keep">Оставить исходные даты каждой строки</option>
+      </select>
+    </div>
+    <div class="fld" id="fdDateWrap">
+      <label>Новая дата</label>
+      <input id="fdDateVal" type="date" class="inp" value="${todayIso()}">
+    </div>
+    <label class="chk"><input type="checkbox" id="fdResetOff" checked> Сбросить отметку «Списан» у копий</label>
+    <label class="chk"><input type="checkbox" id="fdToInc"> Добавить суммы копий в «Доходы» → Покупки Стройрек</label>
+    <div class="mfoot">
+      <button type="button" id="fdCancel" class="btn btn-out">Отмена</button>
+      <button type="button" id="fdRun" class="btn btn-pri">📑 Создать копии (${rows.length})</button>
+    </div>
+  `, (close) => {
+    $('fdCancel').onclick = close;
+    $('fdDateMode').onchange = (e) => {
+      $('fdDateWrap').classList.toggle('hidden', e.target.value !== 'custom');
+    };
+    $('fdRun').onclick = async () => {
+      const keepDate = $('fdDateMode').value === 'keep';
+      const customDate = $('fdDateVal').value || todayIso();
+      const resetOff = $('fdResetOff').checked;
+      const toInc = $('fdToInc').checked;
+      const copies = rows.map(src => {
+        const dt = keepDate ? (src.date || todayIso()) : customDate;
+        const copyObj = {
+          id: genId('frm'),
+          date: dt,
+          amount: Number(src.amount) || 0,
+          agent: src.agent || '',
+          hasVat: !!src.hasVat,
+          vatRate: Number(src.vatRate) || 20,
+          type: src.type || 'счёт',
+          writtenOff: resetOff ? false : !!src.writtenOff
+        };
+        if (toInc && copyObj.amount) addToIncomeCell(dt, 'firm_buy', copyObj.amount);
+        return copyObj;
+      });
+      STATE.db.firmExpenses.items.unshift(...copies);
+      STATE.firmSelected = [];
+      await saveVault();
+      close();
+      renderFirm();
+      toast(`Создано копий: ${copies.length} (на сумму ${fmtRub(sumAmt)})`);
+    };
+  });
+}
+
+function openFirmModal(item, copyFrom = null) {
+  const src = item || copyFrom;
+  const isCopy = !item && !!copyFrom;
+  const defRate = src ? (src.vatRate || 20) : (STATE.db.settings.defaultVatRate || 20);
+  const baseTypes = ['счёт','топл. Карта','нал Усов','карта фирмы'];
+  const allTypes = (src && src.type && !baseTypes.includes(src.type)) ? [src.type, ...baseTypes] : baseTypes;
+  const initDate = item ? item.date : todayIso();
+  const title = item ? 'Редактировать покупку через фирму' : (isCopy ? '📑 Копия покупки через фирму' : 'Новая покупка через фирму');
+
+  openModal(title, `
     <div class="frow">
-      <div class="fld"><label>Дата</label><input id="fmDate" type="date" class="inp" value="${esc(item ? item.date : todayIso())}"></div>
+      <div class="fld">
+        <label>Дата${isCopy && copyFrom.date && copyFrom.date !== initDate ? ` <button type="button" id="fmOrigDate" class="btn btn-xs btn-out" style="margin-left:4px;padding:1px 6px;font-size:10.5px">Оригинал: ${esc(copyFrom.date)}</button>` : ''}</label>
+        <input id="fmDate" type="date" class="inp" value="${esc(initDate)}">
+      </div>
       <div class="fld"><label>Тип оплаты</label>
         <select id="fmType" class="inp">
-          ${['счёт','топл. Карта','нал Усов','карта фирмы'].map(t => `<option ${item && item.type===t?'selected':''}>${t}</option>`).join('')}
+          ${allTypes.map(t => `<option ${src && src.type===t?'selected':''}>${esc(t)}</option>`).join('')}
         </select>
       </div>
     </div>
-    <div class="fld"><label>Сумма (поддерживает формулы)</label><input id="fmAmt" class="inp" value="${esc(item ? item.amount : '')}" placeholder="12500"><div id="fmHint" class="chint"></div></div>
-    <div class="fld"><label>Агент / товар</label><input id="fmAgent" class="inp" value="${esc(item ? item.agent : '')}" placeholder="топливо, аренда подвала, телефон..."></div>
+    <div class="fld"><label>Сумма (поддерживает формулы)</label><input id="fmAmt" class="inp" value="${esc(src ? src.amount : '')}" placeholder="12500"><div id="fmHint" class="chint"></div></div>
+    <div class="fld"><label>Агент / товар</label><input id="fmAgent" class="inp" value="${esc(src ? src.agent : '')}" placeholder="топливо, аренда подвала, телефон..."></div>
     <div class="frow">
-      <label class="chk"><input type="checkbox" id="fmVat" ${(!item || item.hasVat)?'checked':''}> С НДС</label>
+      <label class="chk"><input type="checkbox" id="fmVat" ${(!src || src.hasVat)?'checked':''}> С НДС</label>
       <div class="fld"><label>Ставка НДС, %</label><input id="fmRate" type="number" step="1" class="inp" value="${defRate}"></div>
     </div>
     <label class="chk"><input type="checkbox" id="fmOff" ${item && item.writtenOff?'checked':''}> Уже списан (компенсация получена)</label>
@@ -3521,9 +3879,10 @@ function openFirmModal(item) {
         <label class="chk"><input type="checkbox" id="fmToCar"> Также добавить в «Авто (KIA Sorento)»</label>
       </div>
     ` : ''}
-    <div class="mfoot"><button id="fmSave" class="btn btn-pri">Сохранить</button></div>
+    <div class="mfoot"><button id="fmSave" class="btn btn-pri">${isCopy ? '📑 Сохранить копию' : 'Сохранить'}</button></div>
   `, (close) => {
     bindCalcPreview($('fmAmt'), $('fmHint'));
+    if ($('fmOrigDate')) $('fmOrigDate').onclick = () => { $('fmDate').value = copyFrom.date; };
     $('fmSave').onclick = async () => {
       const r = safeEvalMath($('fmAmt').value);
       if (!r.ok || r.value < 0) { toast('Укажите корректную сумму', 'err'); return; }
@@ -3550,7 +3909,7 @@ function openFirmModal(item) {
           });
         }
       }
-      await saveVault(); close(); renderFirm(); toast('Сохранено');
+      await saveVault(); close(); renderFirm(); toast(isCopy ? 'Копия строки добавлена' : 'Сохранено');
     };
   });
 }
@@ -5967,7 +6326,7 @@ function renderSettings() {
   $('mainView').innerHTML = `
     <div class="phead">
       <div>
-        <div class="ptitle">⚙️ Настройки, автономность и защита <span class="bdg bdg-b" style="vertical-align:middle">v4.4</span></div>
+        <div class="ptitle">⚙️ Настройки, автономность и защита <span class="bdg bdg-b" style="vertical-align:middle">v4.5</span></div>
         <div class="mut" style="font-size:12px">Локальная работа без интернета, облако Dropbox, экспорт Excel и смена мастер-пароля</div>
       </div>
     </div>
