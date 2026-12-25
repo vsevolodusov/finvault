@@ -461,7 +461,7 @@ tr.row-selected td:first-child{box-shadow:inset 3px 0 0 var(--pri)}
   <div class="lock-box">
     <div class="lock-top">
       <div class="lock-ico">₽</div>
-      <div><div style="font-size:20px;font-weight:800">FinVault</div><div style="font-size:12px;color:#94a3b8">Единая зашифрованная база • AES-256-GCM • v4.12</div></div>
+      <div><div style="font-size:20px;font-weight:800">FinVault</div><div style="font-size:12px;color:#94a3b8">Единая зашифрованная база • AES-256-GCM • v4.13</div></div>
     </div>
     <div id="unlockView" class="hidden">
       <div id="quickUnlockBox" class="hidden" style="margin-bottom:10px">
@@ -1985,20 +1985,35 @@ function getEffectiveBudgetMandatory(yr, m, rec) {
   let basementHandled = false;
 
   for (const item of raw) {
+    const stored = round2(Number(item.amount) || 0);
     if (isMandatoryFuel(item)) {
       if (!fuelHandled && firmAuto.fuel > 0 && !item.manualOverride) {
-        items.push({
-          ...item,
-          amount: firmAuto.fuel,
-          autoSource: 'firm_fuel',
-          autoItems: firmAuto.fuelItems,
-          storedAmount: Number(item.amount) || 0
-        });
+        if (stored > firmAuto.fuel + 0.5) {
+          // Preserve larger manual fuel amount (e.g. firm fuel + personal cash/card refueling)
+          items.push({
+            ...item,
+            amount: stored,
+            autoSource: null,
+            firmPreserved: true,
+            firmSum: firmAuto.fuel,
+            extraOverFirm: round2(stored - firmAuto.fuel),
+            autoItems: firmAuto.fuelItems,
+            storedAmount: stored
+          });
+        } else {
+          items.push({
+            ...item,
+            amount: firmAuto.fuel,
+            autoSource: 'firm_fuel',
+            firmSum: firmAuto.fuel,
+            autoItems: firmAuto.fuelItems,
+            storedAmount: stored
+          });
+        }
         fuelHandled = true;
-      } else if (fuelHandled && firmAuto.fuel > 0 && !item.manualOverride) {
-        continue;
       } else {
-        items.push({ ...item, autoSource: null, autoItems: firmAuto.fuelItems });
+        items.push({ ...item, autoSource: null, firmSum: firmAuto.fuel, autoItems: firmAuto.fuelItems, storedAmount: stored });
+        if (stored > 0) fuelHandled = true;
       }
     } else if (isMandatoryBasement(item)) {
       if (!basementHandled && firmAuto.basement > 0 && !item.manualOverride) {
@@ -2006,14 +2021,16 @@ function getEffectiveBudgetMandatory(yr, m, rec) {
           ...item,
           amount: firmAuto.basement,
           autoSource: 'firm_basement',
+          firmSum: firmAuto.basement,
           autoItems: firmAuto.basementItems,
-          storedAmount: Number(item.amount) || 0
+          storedAmount: stored
         });
         basementHandled = true;
-      } else if (basementHandled && firmAuto.basement > 0 && !item.manualOverride) {
+      } else if (basementHandled && firmAuto.basement > 0 && !item.manualOverride && stored <= firmAuto.basement + 0.5) {
         continue;
       } else {
-        items.push({ ...item, autoSource: null, autoItems: firmAuto.basementItems });
+        items.push({ ...item, autoSource: null, firmSum: firmAuto.basement, autoItems: firmAuto.basementItems, storedAmount: stored });
+        if (stored > 0) basementHandled = true;
       }
     } else {
       items.push({ ...item, autoSource: null, autoItems: [] });
@@ -2028,6 +2045,7 @@ function getEffectiveBudgetMandatory(yr, m, rec) {
       formula: '',
       autoSource: 'firm_fuel',
       autoVirtual: true,
+      firmSum: firmAuto.fuel,
       autoItems: firmAuto.fuelItems
     });
   }
@@ -2039,6 +2057,7 @@ function getEffectiveBudgetMandatory(yr, m, rec) {
       formula: '',
       autoSource: 'firm_basement',
       autoVirtual: true,
+      firmSum: firmAuto.basement,
       autoItems: firmAuto.basementItems
     });
   }
@@ -2051,9 +2070,13 @@ function getBudgetLinkedIncomeInfo(yr, m, rec) {
   const row = yObj && Array.isArray(yObj.months) ? yObj.months.find(x => x.month === m) : null;
   const firmBuy = round2(Number((row && row.values && row.values.firm_buy) || 0));
   const effMand = getEffectiveBudgetMandatory(yr, m, rec);
-  const mandFuelBas = round2(effMand.items
-    .filter(x => isMandatoryFuel(x) || isMandatoryBasement(x))
-    .reduce((a, x) => a + (Number(x.amount) || 0), 0));
+  const mandFuel = round2(effMand.items.filter(x => isMandatoryFuel(x)).reduce((a, x) => a + (Number(x.amount) || 0), 0));
+  const mandBas = round2(effMand.items.filter(x => isMandatoryBasement(x)).reduce((a, x) => a + (Number(x.amount) || 0), 0));
+  // Cap company-paid fuel/basement offset by actual «Через фирму» sums when present,
+  // so personal cash fuel above company fuel does not mask one-off company purchases
+  const compFuel = effMand.firmAuto.fuel > 0 ? Math.min(mandFuel, effMand.firmAuto.fuel) : mandFuel;
+  const compBas = effMand.firmAuto.basement > 0 ? Math.min(mandBas, effMand.firmAuto.basement) : mandBas;
+  const mandFuelBas = round2(compFuel + compBas);
   const excludedFirmBuy = Math.max(0, round2(firmBuy - mandFuelBas));
   const expected = round2(incTotal - excludedFirmBuy);
   return { expected, incTotal, firmBuy, mandFuelBas, excludedFirmBuy, firmAuto: effMand.firmAuto };
@@ -2394,14 +2417,18 @@ function renderBudget() {
             <tbody>
               ${cur.effectiveMandatory.length ? cur.effectiveMandatory.map(m => {
                 const isAuto = !!m.autoSource;
+                const isPres = !!m.firmPreserved;
                 const autoTip = isAuto && m.autoItems && m.autoItems.length
                   ? 'Подтянуто автоматически из «Через фирму»: ' + m.autoItems.map(x => `${x.date} ${x.agent}: ${fmtNum(x.amount)}`).join('; ')
-                  : '';
+                  : (isPres
+                      ? `Сохранена ручная сумма (больше «Через фирму»). В «Через фирму»: ${fmtRub(m.firmSum)}, сверх фирмы: +${fmtRub(m.extraOverFirm)}`
+                      : '');
                 return `
                 <tr>
                   <td title="${esc(autoTip)}">
                     ${esc(m.name)}
                     ${isAuto ? `<span class="bdg bdg-b" style="margin-left:4px;font-size:10px" title="${esc(autoTip)}">⚡ из Фирмы</span>` : ''}
+                    ${isPres ? `<span class="bdg" style="margin-left:4px;font-size:10px" title="${esc(autoTip)}">Фирма ${fmtNum(m.firmSum)} + ${fmtNum(m.extraOverFirm)}</span>` : ''}
                     ${m.manualOverride ? '<span class="bdg" style="margin-left:4px;font-size:10px">ручн.</span>' : ''}
                     ${!isAuto && m.formula ? `<div class="mut" style="font-size:11px">=${esc(m.formula)}</div>` : ''}
                   </td>
@@ -2582,17 +2609,16 @@ function renderBudget() {
     const dt = b.dataset.delDay;
     const dayItems = (cur.rec.expenses || []).filter(x => x.date === dt);
     const daySum = round2(dayItems.reduce((a, x) => a + (Number(x.amount) || 0), 0));
-    if (!confirm(`Удалить все траты за ${dt} (${dayItems.length} поз. на сумму ${fmtRub(daySum)})?`)) return;
-    const firmIds = new Set(dayItems.map(x => x.firmId).filter(Boolean));
+    const hasFirmLinks = dayItems.some(x => x.firmId || x.toFirm);
+    const extraMsg = hasFirmLinks ? '\n\nЗаписи в «Через фирму» при этом сохраняются.' : '';
+    if (!confirm(`Удалить все траты из Бюджета за ${dt} (${dayItems.length} поз. на сумму ${fmtRub(daySum)})?${extraMsg}`)) return;
     const carIds = new Set(dayItems.map(x => x.carId).filter(Boolean));
     cur.rec.expenses = cur.rec.expenses.filter(x => x.date !== dt);
-    if (firmIds.size && STATE.db.firmExpenses && Array.isArray(STATE.db.firmExpenses.items)) {
-      STATE.db.firmExpenses.items = STATE.db.firmExpenses.items.filter(x => !firmIds.has(x.id));
-    }
     if (carIds.size && Array.isArray(STATE.db.carExpenses)) {
       STATE.db.carExpenses = STATE.db.carExpenses.filter(x => !carIds.has(x.id));
     }
-    await saveVault(); renderBudget(); toast(`Траты за ${dt} удалены`, 'warn');
+    await saveVault(); renderBudget();
+    toast(hasFirmLinks ? `Траты за ${dt} удалены из Бюджета («Через фирму» сохранено)` : `Траты за ${dt} удалены`, 'warn');
   });
 }
 
@@ -2729,15 +2755,16 @@ function openMandatoryModal(cur, item, effItem = null) {
 
   openModal(view ? 'Редактировать обязательный расход' : 'Новый обязательный расход', `
     ${!view && tpl.length ? `<div class="pgrid">${tpl.map(t => `<button class="pbtn" type="button" data-tpl="${esc(t)}">${esc(t)}</button>`).join('')}</div>` : ''}
-    ${isAuto ? `
+    ${(isFuelOrBas && autoSum > 0) ? `
       <div class="lstat" style="margin-top:0;margin-bottom:10px;background:var(--pris);color:var(--txt);border-color:rgba(37,99,235,.3)">
-        <b>⚡ Автоматически из «Через фирму»:</b> <span class="money b">${fmtRub(autoSum)}</span>
+        <b>${isAuto ? '⚡ Автоматически из «Через фирму»:' : '🏢 Сумма в «Через фирму»:'}</b> <span class="money b">${fmtRub(autoSum)}</span>
+        ${(effItem && effItem.firmPreserved) ? `<div class="mut" style="font-size:11.5px;margin-top:2px">Сохранена ваша большая ручная сумма (сверх фирмы: +${fmtRub(effItem.extraOverFirm)})</div>` : ''}
         ${autoItems.map(x => `<div style="display:flex;justify-content:space-between;font-size:12px;margin-top:2px"><span>${esc(x.date)} — ${esc(x.agent)}</span><span class="money b">${fmtRub(x.amount)}</span></div>`).join('')}
       </div>` : ''}
     <div class="fld"><label>Название статьи</label><input id="bmName" class="inp" value="${esc(view ? view.name : '')}" placeholder="Ипотека, ЖКХ, Топливо..."></div>
     <div class="fld"><label>Сумма (поддерживает + - * /)</label><input id="bmAmt" class="inp" value="${esc(view ? ((!isAuto && view.formula) || view.amount) : '')}" placeholder="26845.29"><div id="bmHint" class="chint"></div></div>
     <div class="mfoot">
-      ${(isFuelOrBas && autoSum > 0 && item && item.manualOverride) ? `<button type="button" id="bmResetAuto" class="btn btn-out">🔄 Вернуть авто из Фирмы (${fmtNum(autoSum)})</button>` : ''}
+      ${(isFuelOrBas && autoSum > 0 && item && (item.manualOverride || (effItem && effItem.firmPreserved))) ? `<button type="button" id="bmResetAuto" class="btn btn-out">🔄 Взять из Фирмы (${fmtNum(autoSum)})</button>` : ''}
       <button id="bmSave" class="btn btn-pri">${isAuto ? 'Сохранить вручную' : 'Сохранить'}</button>
     </div>
   `, (close) => {
@@ -3151,7 +3178,7 @@ function openDayEntryModal(initialDate) {
           }
           keptFirmIds.add(p.firmId);
         } else if (p.firmId) {
-          STATE.db.firmExpenses.items = STATE.db.firmExpenses.items.filter(x => x.id !== p.firmId);
+          // Keep existing record in «Через фирму» safe (unlink only)
           p.firmId = null;
         }
         if (p.toCar) {
@@ -3175,9 +3202,7 @@ function openDayEntryModal(initialDate) {
       const { yStr, mNum, bucket } = getBudgetExpensesBucket(dt);
       const oldExpForDay = (bucket.expenses || []).filter(x => x.date === dt);
       for (const old of oldExpForDay) {
-        if (old.firmId && !keptFirmIds.has(old.firmId)) {
-          STATE.db.firmExpenses.items = STATE.db.firmExpenses.items.filter(x => x.id !== old.firmId);
-        }
+        // Never cascade-delete from «Через фирму» when removing a Budget expense
         if (old.carId && !keptCarIds.has(old.carId)) {
           STATE.db.carExpenses = STATE.db.carExpenses.filter(x => x.id !== old.carId);
         }
@@ -8854,7 +8879,7 @@ function renderSettings() {
   $('mainView').innerHTML = `
     <div class="phead">
       <div>
-        <div class="ptitle">⚙️ Настройки, автономность и защита <span class="bdg bdg-b" style="vertical-align:middle">v4.12</span></div>
+        <div class="ptitle">⚙️ Настройки, автономность и защита <span class="bdg bdg-b" style="vertical-align:middle">v4.13</span></div>
         <div class="mut" style="font-size:12px">Локальная работа без интернета, облако Dropbox, экспорт Excel и смена мастер-пароля</div>
       </div>
     </div>
