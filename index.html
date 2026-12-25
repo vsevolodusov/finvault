@@ -134,8 +134,8 @@ tr:hover td{background:var(--alt)}.settled td{background:var(--grns)}
 @media(max-width:500px){.tpl-grid{grid-template-columns:1fr}}
 
 /* === MOBILE ADAPTATION & IMPORT WIZARD (v3) === */
-html,body{overflow-x:hidden;-webkit-text-size-adjust:100%}
-#appShell,.layout,.main{max-width:100vw;overflow-x:hidden}
+html,body{overflow-x:clip;-webkit-text-size-adjust:100%}
+#appShell,.layout,.main{max-width:100vw;overflow-x:clip}
 code{overflow-wrap:anywhere;word-break:break-word;font-size:12px}
 #lockScreen{min-height:100vh;min-height:100dvh;padding:max(16px,env(safe-area-inset-top)) max(14px,env(safe-area-inset-right)) max(16px,env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left))}
 .topbar{padding-top:env(safe-area-inset-top,0px);padding-left:max(12px,env(safe-area-inset-left));padding-right:max(12px,env(safe-area-inset-right));height:auto;min-height:52px}
@@ -448,6 +448,12 @@ tr.row-selected td:first-child{box-shadow:inset 3px 0 0 var(--pri)}
 .kr-ops{font-size:11px;color:var(--mut);margin-top:2px;line-height:1.35}
 .kr-ops details summary{cursor:pointer;color:var(--pri);font-weight:600;user-select:none}
 .kr-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
+
+/* === v4.12: STICKY TOPBAR & STICKY LEFT SIDEBAR === */
+.topbar{position:sticky;top:0;z-index:50;box-shadow:0 1px 4px rgba(15,23,42,.06)}
+.layout{align-items:flex-start}
+.sidebar{position:sticky;top:52px;height:calc(100vh - 52px);max-height:calc(100dvh - 52px);overflow-y:auto;overscroll-behavior:contain;z-index:30}
+.main{min-height:calc(100vh - 52px)}
 </style>
 </head>
 <body>
@@ -455,7 +461,7 @@ tr.row-selected td:first-child{box-shadow:inset 3px 0 0 var(--pri)}
   <div class="lock-box">
     <div class="lock-top">
       <div class="lock-ico">₽</div>
-      <div><div style="font-size:20px;font-weight:800">FinVault</div><div style="font-size:12px;color:#94a3b8">Единая зашифрованная база • AES-256-GCM • v4.11</div></div>
+      <div><div style="font-size:20px;font-weight:800">FinVault</div><div style="font-size:12px;color:#94a3b8">Единая зашифрованная база • AES-256-GCM • v4.12</div></div>
     </div>
     <div id="unlockView" class="hidden">
       <div id="quickUnlockBox" class="hidden" style="margin-bottom:10px">
@@ -1519,9 +1525,14 @@ function buildExcelWorkbookXml() {
   }
   // Sheet 6: Savings
   const sAccs = db.savings.accounts;
+  const sSnaps = db.savings.snapshots || [];
   const sRows = [['Снимок №','Дата','Курс USD','Курс EUR', ...sAccs.map(a => a.name)]];
-  for (const sn of db.savings.snapshots) {
-    sRows.push([sn.num, sn.date, sn.usdRate || '', sn.eurRate || '', ...sAccs.map(a => sn.values[a.id] ?? '')]);
+  for (const sn of sSnaps) {
+    sRows.push([sn.num, sn.date, sn.usdRate || '', sn.eurRate || '', ...sAccs.map(a => {
+      const eff = getEffectiveAccountValue(sn, a, sAccs, sSnaps);
+      if (eff.isLiveKub) return eff.value;
+      return (sn.values && sn.values[a.id] !== undefined) ? sn.values[a.id] : '';
+    })]);
   }
 
   ensureNavAndTables(db);
@@ -1616,6 +1627,7 @@ function updateSyncBadge(status, label) {
 
 async function saveVault(triggerCloud = true) {
   if (!STATE.db || !STATE.cryptoKey) return;
+  syncLiveKubToLatestSnapshot(STATE.db);
   STATE.db.updatedAt = new Date().toISOString();
   const env = await CryptoVault.encryptObject(STATE.db, STATE.cryptoKey, STATE.saltB64, KDF_ITERS);
   STATE.envelope = env;
@@ -1919,9 +1931,179 @@ function ensureBudgetYear(yr) {
   return STATE.db.budget[yr];
 }
 
+function getFirmItemYm(x) {
+  const s = String((x && x.date) || '').trim();
+  let m = /^(\d{4})-(\d{1,2})/.exec(s);
+  if (m) return `${m[1]}-${m[2].padStart(2, '0')}`;
+  m = /^\d{1,2}[./](\d{1,2})[./](\d{4})/.exec(s);
+  if (m) return `${m[2]}-${m[1].padStart(2, '0')}`;
+  return '';
+}
+
+function classifyFirmBudgetKind(x) {
+  const agent = String((x && x.agent) || '').trim().toLowerCase();
+  if (/топлив|бензин|дизел|азс|заправк/i.test(agent)) return 'fuel';
+  if (/подвал/i.test(agent)) return 'basement';
+  return 'other';
+}
+
+function getFirmAutoExpensesForMonth(yr, m) {
+  const ym = `${yr}-${String(m).padStart(2, '0')}`;
+  const list = (STATE.db && STATE.db.firmExpenses && Array.isArray(STATE.db.firmExpenses.items))
+    ? STATE.db.firmExpenses.items : [];
+  const fuelItems = [], basementItems = [], otherItems = [];
+  for (const x of list) {
+    if (getFirmItemYm(x) !== ym) continue;
+    const kind = classifyFirmBudgetKind(x);
+    if (kind === 'fuel') fuelItems.push(x);
+    else if (kind === 'basement') basementItems.push(x);
+    else otherItems.push(x);
+  }
+  return {
+    fuel: round2(fuelItems.reduce((a, x) => a + (Number(x.amount) || 0), 0)),
+    fuelItems,
+    basement: round2(basementItems.reduce((a, x) => a + (Number(x.amount) || 0), 0)),
+    basementItems,
+    other: round2(otherItems.reduce((a, x) => a + (Number(x.amount) || 0), 0)),
+    otherItems
+  };
+}
+
+function isMandatoryFuel(item) {
+  return /топлив/i.test(String((item && item.name) || ''));
+}
+
+function isMandatoryBasement(item) {
+  return /подвал/i.test(String((item && item.name) || ''));
+}
+
+function getEffectiveBudgetMandatory(yr, m, rec) {
+  const firmAuto = getFirmAutoExpensesForMonth(yr, m);
+  const raw = Array.isArray(rec && rec.mandatory) ? rec.mandatory : [];
+  const items = [];
+  let fuelHandled = false;
+  let basementHandled = false;
+
+  for (const item of raw) {
+    if (isMandatoryFuel(item)) {
+      if (!fuelHandled && firmAuto.fuel > 0 && !item.manualOverride) {
+        items.push({
+          ...item,
+          amount: firmAuto.fuel,
+          autoSource: 'firm_fuel',
+          autoItems: firmAuto.fuelItems,
+          storedAmount: Number(item.amount) || 0
+        });
+        fuelHandled = true;
+      } else if (fuelHandled && firmAuto.fuel > 0 && !item.manualOverride) {
+        continue;
+      } else {
+        items.push({ ...item, autoSource: null, autoItems: firmAuto.fuelItems });
+      }
+    } else if (isMandatoryBasement(item)) {
+      if (!basementHandled && firmAuto.basement > 0 && !item.manualOverride) {
+        items.push({
+          ...item,
+          amount: firmAuto.basement,
+          autoSource: 'firm_basement',
+          autoItems: firmAuto.basementItems,
+          storedAmount: Number(item.amount) || 0
+        });
+        basementHandled = true;
+      } else if (basementHandled && firmAuto.basement > 0 && !item.manualOverride) {
+        continue;
+      } else {
+        items.push({ ...item, autoSource: null, autoItems: firmAuto.basementItems });
+      }
+    } else {
+      items.push({ ...item, autoSource: null, autoItems: [] });
+    }
+  }
+
+  if (!fuelHandled && firmAuto.fuel > 0 && !(rec && rec.skipAutoFuel)) {
+    items.push({
+      id: '__auto_fuel',
+      name: 'Топливо',
+      amount: firmAuto.fuel,
+      formula: '',
+      autoSource: 'firm_fuel',
+      autoVirtual: true,
+      autoItems: firmAuto.fuelItems
+    });
+  }
+  if (!basementHandled && firmAuto.basement > 0 && !(rec && rec.skipAutoBasement)) {
+    items.push({
+      id: '__auto_basement',
+      name: 'Аренда подвала',
+      amount: firmAuto.basement,
+      formula: '',
+      autoSource: 'firm_basement',
+      autoVirtual: true,
+      autoItems: firmAuto.basementItems
+    });
+  }
+  return { items, firmAuto };
+}
+
+function getBudgetLinkedIncomeInfo(yr, m, rec) {
+  const incTotal = getIncomeMonthTotal(yr, m, false);
+  const yObj = STATE.db && STATE.db.incomes && STATE.db.incomes[String(yr)];
+  const row = yObj && Array.isArray(yObj.months) ? yObj.months.find(x => x.month === m) : null;
+  const firmBuy = round2(Number((row && row.values && row.values.firm_buy) || 0));
+  const effMand = getEffectiveBudgetMandatory(yr, m, rec);
+  const mandFuelBas = round2(effMand.items
+    .filter(x => isMandatoryFuel(x) || isMandatoryBasement(x))
+    .reduce((a, x) => a + (Number(x.amount) || 0), 0));
+  const excludedFirmBuy = Math.max(0, round2(firmBuy - mandFuelBas));
+  const expected = round2(incTotal - excludedFirmBuy);
+  return { expected, incTotal, firmBuy, mandFuelBas, excludedFirmBuy, firmAuto: effMand.firmAuto };
+}
+
+function findBudgetFirmExpenseMatches(yr) {
+  const bYr = ensureBudgetYear(yr);
+  const firmItems = (STATE.db && STATE.db.firmExpenses && Array.isArray(STATE.db.firmExpenses.items))
+    ? STATE.db.firmExpenses.items : [];
+  const firmAccById = new Map();
+  const firmAccByDate = new Map();
+  for (const fi of firmItems) {
+    const t = String(fi.type || '').trim().toLowerCase();
+    const isCompanyAcc = !t || t.includes('сч') || t.includes('карт');
+    if (!isCompanyAcc) continue;
+    firmAccById.set(fi.id, fi);
+    const dt = String(fi.date || '');
+    if (!firmAccByDate.has(dt)) firmAccByDate.set(dt, []);
+    firmAccByDate.get(dt).push(fi);
+  }
+  const matches = [];
+  for (let m = 1; m <= 12; m++) {
+    const rec = bYr[String(m)];
+    if (!rec || !Array.isArray(rec.expenses)) continue;
+    for (const e of rec.expenses) {
+      let firmHit = null;
+      let reason = '';
+      if (e.firmId && firmAccById.has(e.firmId)) {
+        firmHit = firmAccById.get(e.firmId);
+        reason = 'связь 🏢 Фирма';
+      } else if (e.toFirm) {
+        reason = 'отметка 🏢 Фирма';
+      } else {
+        const sameDay = firmAccByDate.get(String(e.date || '')) || [];
+        const hit = sameDay.find(fi => Math.abs((Number(fi.amount) || 0) - (Number(e.amount) || 0)) <= 1);
+        if (hit) {
+          firmHit = hit;
+          reason = `совпало с «Через фирму» (${hit.agent || hit.type})`;
+        }
+      }
+      if (firmHit || reason) {
+        matches.push({ month: m, expense: e, firmItem: firmHit, reason });
+      }
+    }
+  }
+  return matches;
+}
+
 function computeBudgetYear(yr) {
   const bYr = ensureBudgetYear(yr);
-  // Check if previous year Dec exists for Jan carry-over
   let rollingPrev = 0;
   const prevYrStr = String(Number(yr) - 1);
   if (STATE.db.budget[prevYrStr]) {
@@ -1938,7 +2120,9 @@ function computeBudgetYear(yr) {
     const returnsShop = round2(rec.returnsShop || 0);
     const totalInflow = round2(incomeGeneral + returnsFirm + returnsShop);
     const totalAvailable = round2(totalInflow + prevBalance);
-    const mandatoryTotal = round2((rec.mandatory || []).reduce((a, x) => a + (Number(x.amount) || 0), 0));
+    const effMand = getEffectiveBudgetMandatory(yr, m, rec);
+    const effectiveMandatory = effMand.items;
+    const mandatoryTotal = round2(effectiveMandatory.reduce((a, x) => a + (Number(x.amount) || 0), 0));
     const expensesTotal = round2((rec.expenses || []).reduce((a, x) => a + (Number(x.amount) || 0), 0));
     const netExpenses = round2(expensesTotal - returnsFirm - returnsShop);
     const netMonth = round2(totalInflow - mandatoryTotal - expensesTotal);
@@ -1946,7 +2130,8 @@ function computeBudgetYear(yr) {
     rollingPrev = endBalance;
     res.push({
       month: m, rec, prevBalance, incomeGeneral, returnsFirm, returnsShop,
-      totalInflow, totalAvailable, mandatoryTotal, expensesTotal, netExpenses, netMonth, endBalance
+      totalInflow, totalAvailable, mandatoryTotal, effectiveMandatory, firmAuto: effMand.firmAuto,
+      expensesTotal, netExpenses, netMonth, endBalance
     });
   }
   return res;
@@ -2083,13 +2268,21 @@ function renderBudget() {
   if (!years.includes(STATE.budgetYear)) STATE.budgetYear = years[years.length - 1] || '2026';
   const yearData = computeBudgetYear(STATE.budgetYear);
   const cur = yearData[STATE.budgetMonth - 1];
-  const linkedInc = getIncomeMonthTotal(STATE.budgetYear, STATE.budgetMonth);
+  const linkedIncInfo = getBudgetLinkedIncomeInfo(STATE.budgetYear, STATE.budgetMonth, cur.rec);
+  const linkedInc = linkedIncInfo.expected;
   const linkedKubAuto = getKubAutoReturnsForMonth(STATE.budgetYear, STATE.budgetMonth);
   const incDiff = round2(cur.incomeGeneral - linkedInc);
   const incMismatch = Math.abs(incDiff) > 1;
   const kubDiff = round2(cur.returnsFirm - linkedKubAuto);
   const kubMismatch = Math.abs(kubDiff) > 0.5;
   const monthTotalSpent = round2(cur.mandatoryTotal + cur.expensesTotal);
+
+  const firmExpMatchesYear = findBudgetFirmExpenseMatches(STATE.budgetYear);
+  const firmIncMonthsToClean = yearData.filter(x => {
+    const info = getBudgetLinkedIncomeInfo(STATE.budgetYear, x.month, x.rec);
+    return info.excludedFirmBuy > 0.5 && Math.abs(x.incomeGeneral - info.expected) > 1;
+  }).length;
+  const firmCleanupBadgeCnt = firmExpMatchesYear.length + firmIncMonthsToClean;
 
   const yearMand = round2(yearData.reduce((a, x) => a + x.mandatoryTotal, 0));
   const yearExpGross = round2(yearData.reduce((a, x) => a + x.expensesTotal, 0));
@@ -2119,6 +2312,7 @@ function renderBudget() {
       </div>
       <div class="tbar">
         <select id="bYearSel" class="inp">${years.map(y => `<option value="${esc(y)}" ${y===STATE.budgetYear?'selected':''}>${esc(y)} год</option>`).join('')}</select>
+        <button id="bCleanFirm" class="btn btn-out btn-sm" style="${firmCleanupBadgeCnt?'border-color:var(--amb);color:var(--amb)':''}" title="Проверить и убрать покупки со счёта фирмы из Бюджета (повседневные и общий доход)">🧹 Покупки фирмы${firmCleanupBadgeCnt ? ` (${firmCleanupBadgeCnt})` : ''}</button>
         <button id="bAddYear" class="btn btn-out btn-sm">+ Год</button>
         <button id="bAddExp" class="btn btn-pri btn-sm">📅 Ввод за дату</button>
       </div>
@@ -2142,7 +2336,7 @@ function renderBudget() {
       <div class="kpi">
         <div class="klbl">Обязательные расходы</div>
         <div class="kval money">${fmtRub(cur.mandatoryTotal)}</div>
-        <div class="ksub">${cur.rec.mandatory.length} статей</div>
+        <div class="ksub">${cur.effectiveMandatory.length} статей${(cur.firmAuto.fuel > 0 || cur.firmAuto.basement > 0) ? ' • ⚡ Топл./подвал авто' : ''}</div>
       </div>
       <div class="kpi">
         <div class="klbl">Повседневные траты</div>
@@ -2163,7 +2357,7 @@ function renderBudget() {
             <td class="tr b money ${incMismatch?'neg':''}">${fmtRub(cur.incomeGeneral)}</td>
           </tr>
           <tr class="${incMismatch?'row-mismatch-sub':''}">
-            <td class="mut" style="font-size:12px">По таблице «Доходы» (${MONTHS_RU[STATE.budgetMonth-1]})</td>
+            <td class="mut" style="font-size:12px" title="${linkedIncInfo.excludedFirmBuy > 0.5 ? `Доходы (${fmtNum(linkedIncInfo.incTotal)}) − разовые покупки со счёта фирмы (${fmtNum(linkedIncInfo.excludedFirmBuy)}). Топливо и аренда подвала оставлены, т.к. компенсируются в Обязательных.` : 'Совпадает с таблицей «Доходы» без НДС'}">По «Доходам»${linkedIncInfo.excludedFirmBuy > 0.5 ? ` (без покупок фирмы −${fmtNum(linkedIncInfo.excludedFirmBuy)})` : ` (${MONTHS_RU[STATE.budgetMonth-1]})`}</td>
             <td class="tr" style="font-size:12px">
               <span class="money ${incMismatch?'neg b':'mut'}">${fmtRub(linkedInc)}</span>
               ${incMismatch ? `<button id="bPullInc" class="btn btn-out btn-xs" style="margin-left:6px">Подтянуть</button>` : '<span class="bdg bdg-g" style="margin-left:5px">Совпадает</span>'}
@@ -2198,15 +2392,26 @@ function renderBudget() {
           <table>
             <thead><tr><th>Статья</th><th class="tr">Сумма</th><th style="width:68px"></th></tr></thead>
             <tbody>
-              ${cur.rec.mandatory.length ? cur.rec.mandatory.map(m => `
+              ${cur.effectiveMandatory.length ? cur.effectiveMandatory.map(m => {
+                const isAuto = !!m.autoSource;
+                const autoTip = isAuto && m.autoItems && m.autoItems.length
+                  ? 'Подтянуто автоматически из «Через фирму»: ' + m.autoItems.map(x => `${x.date} ${x.agent}: ${fmtNum(x.amount)}`).join('; ')
+                  : '';
+                return `
                 <tr>
-                  <td>${esc(m.name)}${m.formula ? `<div class="mut" style="font-size:11px">=${esc(m.formula)}</div>` : ''}</td>
+                  <td title="${esc(autoTip)}">
+                    ${esc(m.name)}
+                    ${isAuto ? `<span class="bdg bdg-b" style="margin-left:4px;font-size:10px" title="${esc(autoTip)}">⚡ из Фирмы</span>` : ''}
+                    ${m.manualOverride ? '<span class="bdg" style="margin-left:4px;font-size:10px">ручн.</span>' : ''}
+                    ${!isAuto && m.formula ? `<div class="mut" style="font-size:11px">=${esc(m.formula)}</div>` : ''}
+                  </td>
                   <td class="tr b money">${fmtRub(m.amount)}</td>
                   <td class="tr">
                     <button class="btn btn-xs btn-out" data-m-edit="${esc(m.id)}">✏️</button>
                     <button class="btn btn-xs btn-out" data-m-del="${esc(m.id)}">🗑</button>
                   </td>
-                </tr>`).join('') : '<tr><td colspan="3" class="mut">Нет обязательных расходов</td></tr>'}
+                </tr>`;
+              }).join('') : '<tr><td colspan="3" class="mut">Нет обязательных расходов</td></tr>'}
               <tr style="border-top:2px solid var(--brd)"><td class="b">Итого обязательных</td><td class="tr b money">${fmtRub(cur.mandatoryTotal)}</td><td></td></tr>
             </tbody>
           </table>
@@ -2280,11 +2485,12 @@ function renderBudget() {
           <thead><tr><th>Месяц</th><th class="tr">Доход + возвр.</th><th class="tr">Обязательные</th><th class="tr">Повседневные</th><th class="tr" title="Приход месяца минус все расходы месяца (без учёта остатка прошлого месяца)">Доход − Расход</th><th class="tr" title="С учётом переходящего остатка прошлого месяца">Баланс на конец</th></tr></thead>
           <tbody>
             ${yearData.map(x => {
-              const mInc = getIncomeMonthTotal(STATE.budgetYear, x.month);
+              const mIncInfo = getBudgetLinkedIncomeInfo(STATE.budgetYear, x.month, x.rec);
+              const mInc = mIncInfo.expected;
               const mKub = getKubAutoReturnsForMonth(STATE.budgetYear, x.month);
               const badI = Math.abs(x.incomeGeneral - mInc) > 1;
               const badK = Math.abs(x.returnsFirm - mKub) > 0.5;
-              const warnTxt = [badI ? `Общий доход (${fmtNum(x.incomeGeneral)}) ≠ Доходы (${fmtNum(mInc)})` : '', badK ? `Возвраты Стройрек (${fmtNum(x.returnsFirm)}) ≠ Сейф КУБ Авто (${fmtNum(mKub)})` : ''].filter(Boolean).join('; ');
+              const warnTxt = [badI ? `Общий доход (${fmtNum(x.incomeGeneral)}) ≠ Доходы без покупок фирмы (${fmtNum(mInc)})` : '', badK ? `Возвраты Стройрек (${fmtNum(x.returnsFirm)}) ≠ Сейф КУБ Авто (${fmtNum(mKub)})` : ''].filter(Boolean).join('; ');
               return `
               <tr style="cursor:pointer;${x.month===STATE.budgetMonth?'background:var(--pris)':''}" data-jump-m="${x.month}">
                 <td class="b">${MONTHS_RU[x.month-1]}${(badI||badK)?`<span class="inc-dot" title="${esc(warnTxt)}"></span>`:''}</td>
@@ -2328,11 +2534,16 @@ function renderBudget() {
   if ($('bPullKub')) $('bPullKub').onclick = async () => {
     cur.rec.returnsFirm = linkedKubAuto; await saveVault(); renderBudget(); toast('Возвраты Стройрек обновлены из Сейфа КУБ');
   };
+  if ($('bCleanFirm')) $('bCleanFirm').onclick = () => openBudgetFirmCleanupModal(STATE.budgetYear);
   if ($('bCopyMand')) $('bCopyMand').onclick = async () => {
-    const prev = yearData[STATE.budgetMonth - 2].rec.mandatory || [];
-    if (!prev.length) { toast('В прошлом месяце нет обязательных платежей', 'warn'); return; }
-    cur.rec.mandatory = prev.map(x => ({ id: genId('mnd'), name: x.name, amount: x.amount, formula: '' }));
-    await saveVault(); renderBudget(); toast('Обязательные расходы скопированы');
+    const prev = (yearData[STATE.budgetMonth - 2].rec.mandatory || [])
+      .filter(x => !(isMandatoryFuel(x) || isMandatoryBasement(x)));
+    if (!prev.length) { toast('В прошлом месяце нет ручных обязательных платежей (Топливо и Аренда подвала подтягиваются автоматически)', 'warn'); return; }
+    const kept = (cur.rec.mandatory || []).filter(x => isMandatoryFuel(x) || isMandatoryBasement(x));
+    cur.rec.mandatory = [...prev.map(x => ({ id: genId('mnd'), name: x.name, amount: x.amount, formula: '' })), ...kept];
+    delete cur.rec.skipAutoFuel;
+    delete cur.rec.skipAutoBasement;
+    await saveVault(); renderBudget(); toast('Обязательные расходы скопированы (Топливо и подвал подтянутся из Фирмы)');
   };
 
   $('bEditInc').onclick = () => openBudgetIncomeModal(cur);
@@ -2340,12 +2551,28 @@ function renderBudget() {
   $('bAddExp').onclick = $('bAddExp2').onclick = () => openBudgetExpenseModal(cur, null);
 
   document.querySelectorAll('[data-m-edit]').forEach(b => b.onclick = () => {
-    const item = cur.rec.mandatory.find(x => x.id === b.dataset.mEdit);
-    if (item) openMandatoryModal(cur, item);
+    const id = b.dataset.mEdit;
+    const effItem = cur.effectiveMandatory.find(x => x.id === id);
+    const rawItem = cur.rec.mandatory.find(x => x.id === id) || null;
+    if (effItem) openMandatoryModal(cur, rawItem, effItem);
   });
   document.querySelectorAll('[data-m-del]').forEach(b => b.onclick = async () => {
+    const id = b.dataset.mDel;
+    if (id === '__auto_fuel') {
+      if (!confirm('Скрыть автоподтяжку «Топливо» в этом месяце?')) return;
+      cur.rec.skipAutoFuel = true;
+      await saveVault(); renderBudget(); return;
+    }
+    if (id === '__auto_basement') {
+      if (!confirm('Скрыть автоподтяжку «Аренда подвала» в этом месяце?')) return;
+      cur.rec.skipAutoBasement = true;
+      await saveVault(); renderBudget(); return;
+    }
+    const rawItem = cur.rec.mandatory.find(x => x.id === id);
     if (!confirm('Удалить статью обязательных расходов?')) return;
-    cur.rec.mandatory = cur.rec.mandatory.filter(x => x.id !== b.dataset.mDel);
+    if (rawItem && isMandatoryFuel(rawItem)) cur.rec.skipAutoFuel = true;
+    if (rawItem && isMandatoryBasement(rawItem)) cur.rec.skipAutoBasement = true;
+    cur.rec.mandatory = cur.rec.mandatory.filter(x => x.id !== id);
     await saveVault(); renderBudget();
   });
   document.querySelectorAll('[data-ed-day]').forEach(b => b.onclick = () => {
@@ -2401,24 +2628,143 @@ function openBudgetIncomeModal(cur) {
   });
 }
 
-function openMandatoryModal(cur, item) {
+function openBudgetFirmCleanupModal(yearStr) {
+  const yearData = computeBudgetYear(yearStr);
+  const expMatches = findBudgetFirmExpenseMatches(yearStr);
+  const incDiffMonths = yearData.map(x => {
+    const info = getBudgetLinkedIncomeInfo(yearStr, x.month, x.rec);
+    const diff = round2(info.expected - x.incomeGeneral);
+    return { month: x.month, rec: x.rec, curInc: x.incomeGeneral, expected: info.expected, excludedFirmBuy: info.excludedFirmBuy, otherItems: info.firmAuto.otherItems, diff };
+  }).filter(x => Math.abs(x.diff) > 1);
+
+  if (!expMatches.length && !incDiffMonths.length) {
+    toast(`За ${yearStr} год в Бюджете нет лишних покупок со счёта фирмы!`);
+    return;
+  }
+
+  openModal(`🧹 Очистка покупок со счёта фирмы в Бюджете (${yearStr})`, `
+    <div class="lstat" style="margin-top:0;margin-bottom:10px;background:var(--alt);color:var(--txt);border-color:var(--brd)">
+      Покупки со счёта фирмы (кроме <b>Топлива</b> и <b>Аренды подвала</b>, которые автоматически отражаются в Обязательных) не влияют на личные карты/наличные. Записи в «🏢 Через фирму» и «💰 Доходы» при этом <b>не удаляются</b>.
+    </div>
+
+    ${expMatches.length ? `
+      <div class="b" style="margin-bottom:6px">1. В «Повседневных тратах» Бюджета (${expMatches.length} шт.):</div>
+      <div class="twrap" style="margin-bottom:12px;max-height:200px;overflow:auto;border:1px solid var(--brd);border-radius:9px">
+        <table>
+          <thead><tr><th style="width:30px"></th><th>Дата</th><th>Описание / причина</th><th class="tr">Сумма</th></tr></thead>
+          <tbody>
+            ${expMatches.map((m, idx) => `<tr>
+              <td><input type="checkbox" class="bf-exp-chk" data-idx="${idx}" checked style="width:16px;height:16px;accent-color:var(--pri)"></td>
+              <td style="white-space:nowrap" class="b">${esc(m.expense.date)}</td>
+              <td>${esc(m.expense.desc || m.expense.category)}<div class="mut" style="font-size:11px">${esc(m.reason)}</div></td>
+              <td class="tr money b">${fmtNum(m.expense.amount)}</td>
+            </tr>`).join('')}
+          </tbody>
+        </table>
+      </div>
+    ` : '<div class="mut" style="font-size:12px;margin-bottom:10px">✓ В «Повседневных тратах» за ' + esc(yearStr) + ' совпадений с покупками со счёта фирмы не найдено.</div>'}
+
+    ${incDiffMonths.length ? `
+      <div class="b" style="margin-bottom:6px">2. В «Общем доходе» Бюджета (убрать разовые покупки фирмы, ${incDiffMonths.length} мес.):</div>
+      <div class="twrap" style="margin-bottom:10px;max-height:220px;overflow:auto;border:1px solid var(--brd);border-radius:9px">
+        <table>
+          <thead><tr><th style="width:30px"></th><th>Месяц</th><th class="tr">Сейчас</th><th class="tr">Покупки фирмы</th><th class="tr">Станет</th></tr></thead>
+          <tbody>
+            ${incDiffMonths.map(x => `<tr>
+              <td><input type="checkbox" class="bf-inc-chk" data-m="${x.month}" ${x.excludedFirmBuy > 0.5 ? 'checked' : ''} style="width:16px;height:16px;accent-color:var(--pri)"></td>
+              <td>
+                <div class="b">${MONTHS_RU[x.month - 1]}</div>
+                ${x.otherItems.length ? `<div class="mut" style="font-size:10.5px">${x.otherItems.map(o => `${fmtShortDateRu(o.date)} ${o.agent} (${fmtNum(o.amount)})`).join(', ')}</div>` : ''}
+              </td>
+              <td class="tr money">${fmtNum(x.curInc)}</td>
+              <td class="tr money neg">${x.excludedFirmBuy > 0.5 ? '−' + fmtNum(x.excludedFirmBuy) : '—'}</td>
+              <td class="tr money b pos">${fmtNum(x.expected)}</td>
+            </tr>`).join('')}
+          </tbody>
+        </table>
+      </div>
+    ` : ''}
+
+    <div class="mfoot">
+      <button type="button" id="bfCancel" class="btn btn-out">Отмена</button>
+      <button type="button" id="bfApply" class="btn btn-pri">🧹 Применить очистку</button>
+    </div>
+  `, (close) => {
+    $('bfCancel').onclick = close;
+    $('bfApply').onclick = async () => {
+      let rmExp = 0, updInc = 0;
+      const bYr = ensureBudgetYear(yearStr);
+      const checkedExp = Array.from(document.querySelectorAll('.bf-exp-chk:checked')).map(c => expMatches[Number(c.dataset.idx)]);
+      for (const hit of checkedExp) {
+        if (!hit) continue;
+        const rec = bYr[String(hit.month)];
+        if (rec && Array.isArray(rec.expenses)) {
+          const before = rec.expenses.length;
+          rec.expenses = rec.expenses.filter(e => e.id !== hit.expense.id);
+          if (rec.expenses.length < before) rmExp++;
+        }
+      }
+      const checkedIncM = new Set(Array.from(document.querySelectorAll('.bf-inc-chk:checked')).map(c => Number(c.dataset.m)));
+      for (const x of incDiffMonths) {
+        if (!checkedIncM.has(x.month)) continue;
+        x.rec.incomeGeneral = x.expected;
+        updInc++;
+      }
+      if (!rmExp && !updInc) { toast('Ничего не выбрано', 'warn'); return; }
+      await saveVault();
+      close();
+      renderBudget();
+      toast(`Очищено в Бюджете: трат −${rmExp}, доходов обновлено за ${updInc} мес.`);
+    };
+  }, { wide: true });
+}
+
+function openMandatoryModal(cur, item, effItem = null) {
   const tpl = STATE.db.settings.mandatoryTemplate || [];
-  openModal(item ? 'Редактировать обязательный расход' : 'Новый обязательный расход', `
-    ${!item && tpl.length ? `<div class="pgrid">${tpl.map(t => `<button class="pbtn" type="button" data-tpl="${esc(t)}">${esc(t)}</button>`).join('')}</div>` : ''}
-    <div class="fld"><label>Название статьи</label><input id="bmName" class="inp" value="${esc(item ? item.name : '')}" placeholder="Ипотека, ЖКХ, Топливо..."></div>
-    <div class="fld"><label>Сумма (поддерживает + - * /)</label><input id="bmAmt" class="inp" value="${esc(item ? (item.formula || item.amount) : '')}" placeholder="26845.29"><div id="bmHint" class="chint"></div></div>
-    <div class="mfoot"><button id="bmSave" class="btn btn-pri">Сохранить</button></div>
+  const view = effItem || item;
+  const isAuto = !!(effItem && effItem.autoSource);
+  const autoItems = (effItem && effItem.autoItems) || [];
+  const isFuelOrBas = view && (isMandatoryFuel(view) || isMandatoryBasement(view));
+  const autoSum = autoItems.length ? round2(autoItems.reduce((a, x) => a + (Number(x.amount) || 0), 0)) : 0;
+
+  openModal(view ? 'Редактировать обязательный расход' : 'Новый обязательный расход', `
+    ${!view && tpl.length ? `<div class="pgrid">${tpl.map(t => `<button class="pbtn" type="button" data-tpl="${esc(t)}">${esc(t)}</button>`).join('')}</div>` : ''}
+    ${isAuto ? `
+      <div class="lstat" style="margin-top:0;margin-bottom:10px;background:var(--pris);color:var(--txt);border-color:rgba(37,99,235,.3)">
+        <b>⚡ Автоматически из «Через фирму»:</b> <span class="money b">${fmtRub(autoSum)}</span>
+        ${autoItems.map(x => `<div style="display:flex;justify-content:space-between;font-size:12px;margin-top:2px"><span>${esc(x.date)} — ${esc(x.agent)}</span><span class="money b">${fmtRub(x.amount)}</span></div>`).join('')}
+      </div>` : ''}
+    <div class="fld"><label>Название статьи</label><input id="bmName" class="inp" value="${esc(view ? view.name : '')}" placeholder="Ипотека, ЖКХ, Топливо..."></div>
+    <div class="fld"><label>Сумма (поддерживает + - * /)</label><input id="bmAmt" class="inp" value="${esc(view ? ((!isAuto && view.formula) || view.amount) : '')}" placeholder="26845.29"><div id="bmHint" class="chint"></div></div>
+    <div class="mfoot">
+      ${(isFuelOrBas && autoSum > 0 && item && item.manualOverride) ? `<button type="button" id="bmResetAuto" class="btn btn-out">🔄 Вернуть авто из Фирмы (${fmtNum(autoSum)})</button>` : ''}
+      <button id="bmSave" class="btn btn-pri">${isAuto ? 'Сохранить вручную' : 'Сохранить'}</button>
+    </div>
   `, (close) => {
     bindCalcPreview($('bmAmt'), $('bmHint'));
     document.querySelectorAll('[data-tpl]').forEach(b => b.onclick = () => { $('bmName').value = b.dataset.tpl; $('bmAmt').focus(); });
+    if ($('bmResetAuto')) $('bmResetAuto').onclick = async () => {
+      if (item) { delete item.manualOverride; item.amount = autoSum; item.formula = ''; }
+      await saveVault(); close(); renderBudget(); toast('Включена автоподтяжка из «Через фирму»');
+    };
     $('bmSave').onclick = async () => {
       const name = $('bmName').value.trim();
       const r = safeEvalMath($('bmAmt').value);
       if (!name || !r.ok) { toast('Заполните название и корректную сумму', 'err'); return; }
       const raw = $('bmAmt').value.trim().replace(/^=/,'');
       const formula = /[+\-*/()]/.test(raw) ? raw : '';
-      if (item) { item.name = name; item.amount = r.value; item.formula = formula; }
-      else cur.rec.mandatory.push({ id: genId('mnd'), name, amount: r.value, formula });
+      if (item) {
+        item.name = name; item.amount = r.value; item.formula = formula;
+        if (isAuto || (isFuelOrBas && autoSum > 0 && Math.abs(r.value - autoSum) > 0.01)) {
+          item.manualOverride = true;
+        }
+      } else {
+        const obj = { id: genId('mnd'), name, amount: r.value, formula };
+        if (isAuto && Math.abs(r.value - autoSum) > 0.01) obj.manualOverride = true;
+        cur.rec.mandatory.push(obj);
+        if (isMandatoryFuel(obj)) delete cur.rec.skipAutoFuel;
+        if (isMandatoryBasement(obj)) delete cur.rec.skipAutoBasement;
+      }
       await saveVault(); close(); renderBudget(); toast('Сохранено');
     };
   });
@@ -2468,7 +2814,7 @@ function applyDailyIncomeDelta(dateStr, target, delta, syncBudgetGeneral) {
         mRow.values[colKey] = round2((Number(mRow.values[colKey]) || 0) + delta);
       }
     }
-    if (syncBudgetGeneral && colKey !== 'vat_comp') {
+    if (syncBudgetGeneral && colKey !== 'vat_comp' && colKey !== 'firm_buy') {
       bucket.incomeGeneral = round2((Number(bucket.incomeGeneral) || 0) + delta);
     }
   } else if (target === 'ret:firm') {
@@ -5061,7 +5407,11 @@ function openFirmModal(item, copyFrom = null) {
       </div>
     </div>
     <div class="fld"><label>Сумма (поддерживает формулы)</label><input id="fmAmt" class="inp" value="${esc(src ? src.amount : '')}" placeholder="12500"><div id="fmHint" class="chint"></div></div>
-    <div class="fld"><label>Агент / товар</label><input id="fmAgent" class="inp" value="${esc(src ? src.agent : '')}" placeholder="топливо, аренда подвала, телефон..."></div>
+    <div class="fld">
+      <label>Агент / товар</label>
+      <input id="fmAgent" class="inp" value="${esc(src ? src.agent : '')}" placeholder="топливо, аренда подвала, телефон...">
+      <div id="fmBudAutoNote" class="chint" style="min-height:0"></div>
+    </div>
     <div class="frow">
       <label class="chk"><input type="checkbox" id="fmVat" ${(!src || src.hasVat)?'checked':''}> С НДС</label>
       <div class="fld"><label>Ставка НДС, %</label><input id="fmRate" type="number" step="1" class="inp" value="${defRate}"></div>
@@ -5076,6 +5426,16 @@ function openFirmModal(item, copyFrom = null) {
     <div class="mfoot"><button id="fmSave" class="btn btn-pri">${isCopy ? '📑 Сохранить копию' : 'Сохранить'}</button></div>
   `, (close) => {
     bindCalcPreview($('fmAmt'), $('fmHint'));
+    const updFirmBudHint = () => {
+      const k = classifyFirmBudgetKind({ agent: $('fmAgent').value });
+      if ($('fmBudAutoNote')) {
+        $('fmBudAutoNote').textContent = k === 'fuel'
+          ? '⚡ Автоматически подтянется в «Бюджет → Обязательные → Топливо»'
+          : (k === 'basement' ? '⚡ Автоматически подтянется в «Бюджет → Обязательные → Аренда подвала»' : '');
+      }
+    };
+    $('fmAgent').addEventListener('input', updFirmBudHint);
+    updFirmBudHint();
     if ($('fmOrigDate')) $('fmOrigDate').onclick = () => { $('fmDate').value = copyFrom.date; };
     $('fmSave').onclick = async () => {
       const r = safeEvalMath($('fmAmt').value);
@@ -5315,18 +5675,24 @@ function findKubSavingsAccount(accounts) {
 }
 
 function getKubAccountSign(acc, snapshots) {
-  if (!acc) return 1;
+  if (!acc) return -1;
   if (acc.kubSign === -1 || acc.kubSign === 1) return acc.kubSign;
   if (acc.isDebt || /долг|минус/i.test(String(acc.name || ''))) return -1;
   const snaps = snapshots || [];
-  for (let i = snaps.length - 1; i >= 0; i--) {
-    const raw = (snaps[i].values || {})[acc.id];
+  let opp = 0, same = 0;
+  for (const sn of snaps) {
+    const raw = (sn.values || {})[acc.id];
     const num = Number(raw);
-    if (raw !== undefined && raw !== '' && Number.isFinite(num) && num !== 0) {
-      return num < 0 ? -1 : 1;
+    if (raw === undefined || raw === '' || !Number.isFinite(num) || num === 0) continue;
+    const bal = getKubSafeBalance(sn.date || null);
+    if (bal !== 0) {
+      if (num * bal < 0) opp++;
+      else same++;
+    } else if (num < 0) {
+      opp++;
     }
   }
-  return 1;
+  return (opp >= same) ? -1 : 1;
 }
 
 function calcKubAccountValue(acc, snapshots, upToDate = null) {
@@ -5334,6 +5700,36 @@ function calcKubAccountValue(acc, snapshots, upToDate = null) {
   const sign = getKubAccountSign(acc, snapshots);
   const value = round2(sign * rawBal);
   return { rawBal, sign, value };
+}
+
+function isLatestSavingsSnapshot(snap, allSnaps) {
+  const list = Array.isArray(allSnaps) ? allSnaps : ((STATE.db && STATE.db.savings && STATE.db.savings.snapshots) || []);
+  if (!snap || !list.length) return false;
+  const last = list[list.length - 1];
+  return last === snap || (last.id && snap.id && last.id === snap.id);
+}
+
+function getEffectiveAccountValue(snap, acc, accounts, allSnaps) {
+  const kubAcc = findKubSavingsAccount(accounts);
+  if (kubAcc && acc && kubAcc.id === acc.id && isLatestSavingsSnapshot(snap, allSnaps) && !(snap && snap.kubManual)) {
+    const calc = calcKubAccountValue(acc, allSnaps, null);
+    return { value: calc.value, isLiveKub: true, rawBal: calc.rawBal, sign: calc.sign };
+  }
+  return { value: Number((snap && snap.values || {})[acc.id]) || 0, isLiveKub: false };
+}
+
+function syncLiveKubToLatestSnapshot(db) {
+  if (!db || !db.savings) return;
+  const accs = db.savings.accounts || [];
+  const snaps = db.savings.snapshots || [];
+  if (!snaps.length) return;
+  const kubAcc = findKubSavingsAccount(accs);
+  if (!kubAcc) return;
+  const last = snaps[snaps.length - 1];
+  if (!last || last.kubManual) return;
+  if (!last.values) last.values = {};
+  const calc = calcKubAccountValue(kubAcc, snaps, null);
+  last.values[kubAcc.id] = calc.value;
 }
 
 function fmtShortDateRu(iso) {
@@ -5360,10 +5756,11 @@ function fmtCompactRub(v) {
   return sign + Math.round(abs);
 }
 
-function calcSnapshotTotals(snap, accounts) {
+function calcSnapshotTotals(snap, accounts, allSnaps) {
+  const snapsList = allSnaps || ((STATE.db && STATE.db.savings && STATE.db.savings.snapshots) || []);
   let rub = 0, usd = 0, eur = 0;
   for (const acc of accounts) {
-    const v = Number((snap.values || {})[acc.id]) || 0;
+    const v = getEffectiveAccountValue(snap, acc, accounts, snapsList).value;
     if (acc.currency === 'USD') usd = round2(usd + v);
     else if (acc.currency === 'EUR') eur = round2(eur + v);
     else rub = round2(rub + v);
@@ -5533,17 +5930,19 @@ function renderSavings() {
             <thead><tr><th>Счёт / Кошелёк</th><th>Валюта</th><th class="tr">Остаток</th><th class="tr">Изменение к №${prev?prev.num:'—'}</th></tr></thead>
             <tbody>
               ${accs.map(a => {
-                const v = Number((last.values || {})[a.id]) || 0;
-                const pv = prev ? (Number((prev.values || {})[a.id]) || 0) : null;
+                const eff = getEffectiveAccountValue(last, a, accs, snaps);
+                const v = eff.value;
+                const pv = prev ? getEffectiveAccountValue(prev, a, accs, snaps).value : null;
                 const d = pv !== null ? round2(v - pv) : null;
                 const isKub = kubAcc && kubAcc.id === a.id;
                 const kubCalc = isKub ? calcKubAccountValue(a, snaps, null) : null;
-                const kubDiff = isKub ? round2(kubCalc.value - v) : 0;
                 return `<tr>
                   <td class="c-main b">
                     ${esc(a.name)}
-                    ${isKub ? `<span class="bdg bdg-b" style="margin-left:5px" title="Автоматически подтягивается из «Сейф КУБ» при создании нового снимка">⚡ из КУБ (${kubCalc.sign<0?'−':'+'})</span>` : ''}
-                    ${isKub && Math.abs(kubDiff) > 0.01 ? `<div class="mut" style="font-size:11px;font-weight:500">Сейчас в Сейфе КУБ: <b class="money">${fmtRub(kubCalc.value)}</b></div>` : ''}
+                    ${isKub && eff.isLiveKub
+                      ? `<span class="bdg bdg-g" style="margin-left:5px" title="Обновляется автоматически в реальном времени из «Сейф КУБ» (текущий остаток сейфа: ${fmtRub(eff.rawBal)})">⚡ авто из КУБ</span>
+                         <button type="button" class="btn btn-xs btn-out" id="sFlipKubSign" style="margin-left:4px;padding:1px 6px;font-size:10.5px" title="Переключить знак (долг «−» / актив «+»)">знак: ${eff.sign<0?'−':'+'}</button>`
+                      : (isKub ? `<span class="bdg" style="margin-left:5px">ручн.</span> <button type="button" class="btn btn-xs btn-out" id="sEnableKubAuto" style="margin-left:4px;padding:1px 6px;font-size:10.5px">🔄 Вкл. авто (${fmtNum(kubCalc.value)})</button>` : '')}
                   </td>
                   <td data-lbl="Валюта"><span class="bdg">${esc(a.currency)}</span></td>
                   <td class="c-val tr b money ${v<0?'neg':''}">${fmtNum(v)}</td>
@@ -5616,6 +6015,20 @@ function renderSavings() {
   $('sNewSnap').onclick = () => openSnapshotModal(null);
   $('sAccsBtn').onclick = () => openAccountsModal();
   if ($('sEditLast')) $('sEditLast').onclick = () => openSnapshotModal(last);
+  if ($('sFlipKubSign') && kubAcc && last) $('sFlipKubSign').onclick = async () => {
+    const nextSign = getKubAccountSign(kubAcc, snaps) < 0 ? 1 : -1;
+    kubAcc.kubSign = nextSign;
+    kubAcc.linkSource = 'kubSafe';
+    delete last.kubManual;
+    await saveVault(); renderSavings();
+    toast(nextSign < 0 ? 'Знак КУБ Сейф: «−» (чужие деньги вычитаются)' : 'Знак КУБ Сейф: «+» (прибавляется)');
+  };
+  if ($('sEnableKubAuto') && kubAcc && last) $('sEnableKubAuto').onclick = async () => {
+    delete last.kubManual;
+    kubAcc.linkSource = 'kubSafe';
+    await saveVault(); renderSavings();
+    toast('Автообновление «КУБ Сейф» включено');
+  };
   document.querySelectorAll('[data-sn-edit]').forEach(b => b.onclick = () => {
     const sn = snaps.find(x => x.id === b.dataset.snEdit);
     if (sn) openSnapshotModal(sn);
@@ -5634,8 +6047,9 @@ function openSnapshotModal(snap) {
   const nextNum = snap ? snap.num : (snaps.reduce((m, x) => Math.max(m, x.num || 0), 0) + 1);
   const initDate = snap ? snap.date : todayIso();
   const kubAcc = findKubSavingsAccount(accs);
+  const isLiveTarget = !snap || isLatestSavingsSnapshot(snap, snaps);
   let activeKubSign = kubAcc ? getKubAccountSign(kubAcc, snaps) : -1;
-  const initKubBal = getKubSafeBalance(initDate);
+  const initKubBal = getKubSafeBalance(isLiveTarget ? null : initDate);
   const initKubVal = round2(activeKubSign * initKubBal);
 
   openModal(snap ? `Редактировать снимок №${snap.num}` : `Новый снимок №${nextNum}`, `
@@ -5659,12 +6073,13 @@ function openSnapshotModal(snap) {
     <div style="font-size:12px;color:var(--mut);margin:6px 0 8px">Поддерживаются формулы сложения в любом счёте (напр. <code>20000+150000</code>, долг со знаком <code>-</code>):</div>
     ${accs.map(a => {
       const isKub = kubAcc && kubAcc.id === a.id;
-      const val = (!snap && isKub)
+      const useLiveAuto = isKub && isLiveTarget && !(snap && snap.kubManual);
+      const val = useLiveAuto
         ? initKubVal
         : ((base.values && base.values[a.id] !== undefined) ? base.values[a.id] : '');
       if (isKub) {
-        const initHint = !snap
-          ? `Сейф КУБ на ${fmtFullDateRu(initDate)}: ${fmtRub(initKubBal)} → подставлено ${fmtRub(initKubVal)}`
+        const initHint = useLiveAuto
+          ? `⚡ Автообновление: текущий остаток Сейфа КУБ ${fmtRub(initKubBal)} → ${fmtRub(initKubVal)}`
           : `Сейф КУБ на ${fmtFullDateRu(initDate)}: ${fmtRub(initKubBal)} (нажмите «🔄 Из КУБ» для обновления)`;
         return `<div class="fld">
           <div class="sn-kub-head">
@@ -5685,11 +6100,11 @@ function openSnapshotModal(snap) {
     }).join('')}
     <div class="mfoot"><button id="snSave" class="btn btn-pri">Сохранить снимок</button></div>
   `, (close) => {
-    let kubUserEdited = !!snap;
+    let kubUserEdited = !!(snap && (!isLiveTarget || snap.kubManual));
     const applyKubForCurrentDate = (force = false) => {
       if (!kubAcc || !$('snKubInp')) return;
       const dt = $('snDate').value || todayIso();
-      const rawBal = getKubSafeBalance(dt);
+      const rawBal = getKubSafeBalance(isLiveTarget ? null : dt);
       const signedVal = round2(activeKubSign * rawBal);
       if (force || !kubUserEdited) {
         $('snKubInp').value = signedVal;
@@ -5770,7 +6185,8 @@ function openSnapshotModal(snap) {
         date: $('snDate').value || todayIso(),
         usdRate: $('snUsd').value ? Number($('snUsd').value) : null,
         eurRate: $('snEur').value ? Number($('snEur').value) : null,
-        values: vals
+        values: vals,
+        kubManual: isLiveTarget ? !!kubUserEdited : !!(snap && snap.kubManual)
       };
       if (snap) Object.assign(snap, obj);
       else STATE.db.savings.snapshots.push(obj);
@@ -6143,7 +6559,8 @@ function renderAnalytics() {
     for (let m = 1; m <= 12; m++) {
       const rec = bYr[String(m)];
       if (!rec) continue;
-      for (const mn of (rec.mandatory || [])) {
+      const effM = getEffectiveBudgetMandatory(yr, m, rec).items;
+      for (const mn of effM) {
         const nm = `Обяз.: ${mn.name || 'Статья'}`;
         expCatMap[nm] = round2((expCatMap[nm] || 0) + (Number(mn.amount) || 0));
       }
@@ -8437,7 +8854,7 @@ function renderSettings() {
   $('mainView').innerHTML = `
     <div class="phead">
       <div>
-        <div class="ptitle">⚙️ Настройки, автономность и защита <span class="bdg bdg-b" style="vertical-align:middle">v4.11</span></div>
+        <div class="ptitle">⚙️ Настройки, автономность и защита <span class="bdg bdg-b" style="vertical-align:middle">v4.12</span></div>
         <div class="mut" style="font-size:12px">Локальная работа без интернета, облако Dropbox, экспорт Excel и смена мастер-пароля</div>
       </div>
     </div>
