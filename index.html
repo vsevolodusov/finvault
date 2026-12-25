@@ -414,7 +414,7 @@ tr.row-selected td:first-child{box-shadow:inset 3px 0 0 var(--pri)}
   <div class="lock-box">
     <div class="lock-top">
       <div class="lock-ico">₽</div>
-      <div><div style="font-size:20px;font-weight:800">FinVault</div><div style="font-size:12px;color:#94a3b8">Единая зашифрованная база • AES-256-GCM • v4.5</div></div>
+      <div><div style="font-size:20px;font-weight:800">FinVault</div><div style="font-size:12px;color:#94a3b8">Единая зашифрованная база • AES-256-GCM • v4.6</div></div>
     </div>
     <div id="unlockView" class="hidden">
       <div id="quickUnlockBox" class="hidden" style="margin-bottom:10px">
@@ -533,8 +533,11 @@ const STATE = {
   budgetMonth: 12,
   incomeYear: '2026',
   kubYear: 'all',
+  kubMonth: 'all',
   kubCat: 'all',
+  kubDir: 'all',
   kubSearch: '',
+  kubSelected: [],
   firmFilter: 'all',
   firmYear: 'all',
   firmMonth: 'all',
@@ -3027,8 +3030,33 @@ function addToBudgetFirmReturn(dateStr, amount) {
 /* ==================== TAB 3: KUB SAFE ==================== */
 const KUB_CATS = ['Проект / приход','Проект','Нал партнёры','ЗП Усов','Прибыль Усов','Компенсация НДС','Авто / поездки','Командировка','ЗП сотрудники','Офис','Расходы / прочее','Начальный остаток'];
 
-function renderKub() {
+function buildKubClipboardTsv(rows) {
+  const numExcel = (v) => (Number(v) || 0).toFixed(2).replace('.', ',');
+  const cleanCell = (v) => String(v == null ? '' : v).replace(/[\t\r\n]+/g, ' ').trim();
+  const header = ['Дата', 'Назначение', 'Категория', 'Контрагент', 'Приход', 'Списание', 'Формула', 'Примечание'].join('\t');
+  const body = rows.map(x => [
+    cleanCell(x.date),
+    cleanCell(x.desc),
+    cleanCell(x.category),
+    cleanCell(x.counterparty),
+    x.income ? numExcel(x.income) : '',
+    x.expense ? numExcel(x.expense) : '',
+    cleanCell(x.formula),
+    cleanCell(x.note)
+  ].join('\t'));
+  const sumInc = round2(rows.reduce((a, x) => a + (Number(x.income) || 0), 0));
+  const sumExp = round2(rows.reduce((a, x) => a + (Number(x.expense) || 0), 0));
+  const net = round2(sumInc - sumExp);
+  const totalRow = [`ИТОГО (${rows.length})`, '', '', '', numExcel(sumInc), numExcel(sumExp), '', `Сальдо: ${numExcel(net)}`].join('\t');
+  return [header, ...body, totalRow].join('\n');
+}
+
+function renderKub(opts = {}) {
   const all = STATE.db.kubSafe || [];
+  const allIdSet = new Set(all.map(x => x.id));
+  STATE.kubSelected = (STATE.kubSelected || []).filter(id => allIdSet.has(id));
+  const selSet = new Set(STATE.kubSelected);
+
   const totalIncAll = round2(all.reduce((a, x) => a + (Number(x.income) || 0), 0));
   const totalExpAll = round2(all.reduce((a, x) => a + (Number(x.expense) || 0), 0));
   const totalBalAll = round2(totalIncAll - totalExpAll);
@@ -3037,16 +3065,33 @@ function renderKub() {
   const q = STATE.kubSearch.trim().toLowerCase();
   const filtered = all.filter(x => {
     if (STATE.kubYear !== 'all' && !(x.date || '').startsWith(STATE.kubYear)) return false;
+    if (STATE.kubMonth !== 'all') {
+      const mStr = (x.date || '').slice(5, 7);
+      if (mStr !== String(STATE.kubMonth).padStart(2, '0')) return false;
+    }
     if (STATE.kubCat !== 'all' && (x.category || '') !== STATE.kubCat) return false;
+    if (STATE.kubDir === 'income' && !(Number(x.income) > 0)) return false;
+    if (STATE.kubDir === 'expense' && !(Number(x.expense) > 0)) return false;
     if (q) {
-      const hay = `${x.date} ${x.desc} ${x.category} ${x.counterparty} ${x.note}`.toLowerCase();
+      const hay = `${x.date} ${x.desc} ${x.category} ${x.counterparty} ${x.note} ${x.income || ''} ${x.expense || ''}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
   }).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
 
+  const hasActiveFilter = STATE.kubYear !== 'all' || STATE.kubMonth !== 'all' || STATE.kubCat !== 'all' || STATE.kubDir !== 'all' || !!q;
+
   const fInc = round2(filtered.reduce((a, x) => a + (Number(x.income) || 0), 0));
   const fExp = round2(filtered.reduce((a, x) => a + (Number(x.expense) || 0), 0));
+  const fNet = round2(fInc - fExp);
+
+  const selItems = all.filter(x => selSet.has(x.id));
+  const selInc = round2(selItems.reduce((a, x) => a + (Number(x.income) || 0), 0));
+  const selExp = round2(selItems.reduce((a, x) => a + (Number(x.expense) || 0), 0));
+  const selNet = round2(selInc - selExp);
+  const selInFilteredCount = filtered.filter(x => selSet.has(x.id)).length;
+  const allFilteredSelected = filtered.length > 0 && selInFilteredCount === filtered.length;
+  const someFilteredSelected = selInFilteredCount > 0 && selInFilteredCount < filtered.length;
 
   // Partner / counterparty summary
   const cpMap = {};
@@ -3064,7 +3109,7 @@ function renderKub() {
     <div class="phead">
       <div>
         <div class="ptitle">${esc((getNavMeta('kub')||{}).icon||'🔐')} ${esc((getNavMeta('kub')||{}).label||'Сейф КУБ')} — корпоративная касса</div>
-        <div class="mut" style="font-size:12px">Проектные приходы, расчёты с партнёрами, ЗП и компенсации Авто (${STATE.db.settings.autoRatePerKm || 30} ₽/км)</div>
+        <div class="mut" style="font-size:12px">Проектные приходы, расчёты с партнёрами, выбор и суммирование строк, компенсации Авто (${STATE.db.settings.autoRatePerKm || 30} ₽/км)</div>
       </div>
       <div class="tbar">
         <button id="kAddAuto" class="btn btn-ok btn-sm">🚗 + Поездка Авто</button>
@@ -3090,7 +3135,7 @@ function renderKub() {
       </div>
       <div class="kpi">
         <div class="klbl">Сальдо фильтра</div>
-        <div class="kval money ${(fInc-fExp)>=0?'pos':'neg'}">${fmtRub(fInc - fExp)}</div>
+        <div class="kval money ${fNet>=0?'pos':'neg'}">${fmtRub(fNet)}</div>
         <div class="ksub">Показано: ${filtered.length} из ${all.length}</div>
       </div>
     </div>
@@ -3120,27 +3165,91 @@ function renderKub() {
     </details>
 
     <div class="card">
-      <div class="tbar" style="margin-bottom:11px">
+      <div class="tbar" style="margin-bottom:10px">
         <select id="kYear" class="inp">
           <option value="all">Все годы</option>
           ${years.map(y => `<option value="${esc(y)}" ${STATE.kubYear===y?'selected':''}>${esc(y)}</option>`).join('')}
+        </select>
+        <select id="kMonth" class="inp">
+          <option value="all">Все месяцы</option>
+          ${MONTHS_RU.map((mn, i) => `<option value="${i+1}" ${String(STATE.kubMonth)===String(i+1)?'selected':''}>${mn}</option>`).join('')}
         </select>
         <select id="kCat" class="inp">
           <option value="all">Все категории</option>
           ${KUB_CATS.map(c => `<option value="${esc(c)}" ${STATE.kubCat===c?'selected':''}>${esc(c)}</option>`).join('')}
         </select>
-        <input id="kSearch" class="inp" style="flex:1;min-width:160px" placeholder="Поиск по проекту, партнёру, описанию..." value="${esc(STATE.kubSearch)}">
-        ${(STATE.kubYear!=='all'||STATE.kubCat!=='all'||STATE.kubSearch)?'<button id="kReset" class="btn btn-out btn-sm">Сброс</button>':''}
+        <select id="kDir" class="inp">
+          <option value="all" ${STATE.kubDir==='all'?'selected':''}>Приход и списание</option>
+          <option value="income" ${STATE.kubDir==='income'?'selected':''}>Только приход</option>
+          <option value="expense" ${STATE.kubDir==='expense'?'selected':''}>Только списание</option>
+        </select>
+        <input id="kSearch" class="inp" style="flex:1;min-width:160px" placeholder="Поиск по проекту, партнёру, описанию, сумме..." value="${esc(STATE.kubSearch)}">
+        ${hasActiveFilter ? '<button id="kReset" class="btn btn-out btn-sm">Сброс</button>' : ''}
       </div>
 
-      <div style="display:flex;justify-content:flex-end;margin-bottom:6px">${cardModeToggleHtml()}</div>
+      <div class="firm-sumbar ${selItems.length ? 'has-sel' : ''}">
+        <div class="firm-sum-groups">
+          <div class="firm-sum-grp">
+            <div class="firm-sum-lbl">${hasActiveFilter ? 'Σ По фильтру' : 'Σ В таблице'} (${filtered.length} из ${all.length})</div>
+            <div class="firm-sum-vals">
+              <span>Приход: <b class="money pos">+${fmtRub(fInc)}</b></span>
+              <span>Списание: <b class="money neg">−${fmtRub(fExp)}</b></span>
+              <span>Сальдо: <b class="money ${fNet>=0?'pos':'neg'}">${fmtRub(fNet)}</b></span>
+            </div>
+          </div>
+          ${selItems.length ? `
+            <div class="firm-sum-div"></div>
+            <div class="firm-sum-grp is-sel">
+              <div class="firm-sum-lbl">☑ Выбрано: ${selItems.length} шт.${selInFilteredCount !== selItems.length ? ` (в фильтре: ${selInFilteredCount})` : ''}</div>
+              <div class="firm-sum-vals">
+                <span>Приход: <b class="money pos">+${fmtRub(selInc)}</b></span>
+                <span>Списание: <b class="money neg">−${fmtRub(selExp)}</b></span>
+                <span>Сальдо: <b class="money ${selNet>=0?'pos':'neg'}">${fmtRub(selNet)}</b></span>
+              </div>
+            </div>
+          ` : ''}
+        </div>
+        <div class="firm-sum-acts">
+          ${selItems.length ? `
+            <button id="kCopyClip" class="btn btn-ok btn-xs" title="Скопировать выбранные строки и итог в буфер обмена (для Excel)">📋 В буфер (${selItems.length})</button>
+            <button id="kClearSel" class="btn btn-out btn-xs" title="Снять выделение">✕ Снять</button>
+          ` : `
+            ${filtered.length ? `<button id="kSelFiltered" class="btn btn-out btn-xs" title="Выделить все отфильтрованные строки">☑ Выбрать фильтр (${filtered.length})</button>` : ''}
+            ${filtered.length ? `<button id="kCopyClip" class="btn btn-ok btn-xs" title="Скопировать отфильтрованные строки и итог в буфер обмена (для Excel)">📋 В буфер (${filtered.length})</button>` : ''}
+          `}
+        </div>
+      </div>
+
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;flex-wrap:wrap">
+        <div class="mut" style="font-size:11.5px">Отмечайте строки чекбоксом слева (☐) для суммирования или копирования</div>
+        ${cardModeToggleHtml()}
+      </div>
       <div class="twrap">
         <table class="tbl-cards">
-          <thead><tr><th>Дата</th><th>Назначение / Категория</th><th class="tr">Приход</th><th class="tr">Списание</th><th style="width:74px"></th></tr></thead>
+          <thead>
+            <tr>
+              <th style="width:36px;text-align:center" title="Выбрать / снять все отфильтрованные строки">
+                <input type="checkbox" id="kSelAll" ${allFilteredSelected ? 'checked' : ''} style="width:17px;height:17px;accent-color:var(--pri);cursor:pointer;vertical-align:middle">
+              </th>
+              <th>Дата</th>
+              <th>Назначение / Категория</th>
+              <th class="tr">Приход</th>
+              <th class="tr">Списание</th>
+              <th style="width:74px"></th>
+            </tr>
+          </thead>
           <tbody>
-            ${filtered.slice(0, 250).map(x => `
-              <tr>
-                <td class="c-date" style="white-space:nowrap">${esc(x.date)}</td>
+            ${filtered.slice(0, 250).map(x => {
+              const isSel = selSet.has(x.id);
+              return `
+              <tr class="${isSel ? 'row-selected' : ''}">
+                <td class="c-chk" style="text-align:center">
+                  <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer" title="Выбрать строку для суммирования / копирования">
+                    <input type="checkbox" ${isSel ? 'checked' : ''} data-k-sel="${esc(x.id)}" style="width:17px;height:17px;accent-color:var(--pri);cursor:pointer">
+                    <span class="f-mob-lbl">Выбрать</span>
+                  </label>
+                </td>
+                <td data-lbl="Дата" style="white-space:nowrap">${esc(x.date)}</td>
                 <td class="c-main">
                   <div class="b">${esc(x.desc || '—')}${x.reconciled ? ' <span class="bdg bdg-b" title="Взаимозачёт (*)">*</span>' : ''}</div>
                   <div style="font-size:11.5px;margin-top:2px">
@@ -3153,36 +3262,107 @@ function renderKub() {
                 <td class="c-hide-empty ${x.income?'c-val':''} tr money pos b" data-lbl="Приход">${x.income ? '+' + fmtNum(x.income) : ''}</td>
                 <td class="c-hide-empty ${x.expense && !x.income?'c-val':''} tr money neg b" data-lbl="Списание">${x.expense ? '−' + fmtNum(x.expense) : ''}</td>
                 <td class="c-acts tr">
-                  <button class="btn btn-xs btn-out" data-k-edit="${esc(x.id)}">✏️</button>
-                  <button class="btn btn-xs btn-out" data-k-del="${esc(x.id)}">🗑</button>
+                  <button class="btn btn-xs btn-out" data-k-edit="${esc(x.id)}" title="Редактировать">✏️</button>
+                  <button class="btn btn-xs btn-out" data-k-del="${esc(x.id)}" title="Удалить">🗑</button>
                 </td>
-              </tr>`).join('')}
-            ${filtered.length > 250 ? `<tr class="tbl-empty-row"><td colspan="5" class="mut">Показаны последние 250 записей из ${filtered.length}. Уточните фильтр для просмотра остальных.</td></tr>` : ''}
-            ${!filtered.length ? '<tr class="tbl-empty-row"><td colspan="5" class="mut">Операций не найдено</td></tr>' : ''}
+              </tr>`;
+            }).join('')}
+            ${filtered.length > 250 ? `<tr class="tbl-empty-row"><td colspan="6" class="mut">Показаны последние 250 записей из ${filtered.length}. Уточните фильтр для просмотра остальных (итоги и выбор по фильтру считают все ${filtered.length}).</td></tr>` : ''}
+            ${!filtered.length ? '<tr class="tbl-empty-row"><td colspan="6" class="mut">Операций не найдено</td></tr>' : ''}
+            ${filtered.length ? `
+              <tr class="tbl-sum-row" style="border-top:2px solid var(--brd);background:var(--alt)">
+                <td class="c-hide-empty"></td>
+                <td colspan="2" class="b">${hasActiveFilter ? 'Итого по фильтру' : 'Итого'} (${filtered.length} шт.) • Сальдо: <span class="money ${fNet>=0?'pos':'neg'}">${fmtRub(fNet)}</span></td>
+                <td data-lbl="Приход по фильтру" class="tr b money pos">+${fmtRub(fInc)}</td>
+                <td data-lbl="Списание по фильтру" class="tr b money neg">−${fmtRub(fExp)}</td>
+                <td class="c-hide-empty"></td>
+              </tr>` : ''}
+            ${selItems.length ? `
+              <tr class="tbl-sum-row" style="background:var(--pris)">
+                <td class="c-hide-empty"></td>
+                <td colspan="2" class="b" style="color:var(--pri)">☑ Итого выбрано (${selItems.length} шт.) • Сальдо: <span class="money ${selNet>=0?'pos':'neg'}">${fmtRub(selNet)}</span></td>
+                <td data-lbl="Приход выбранных" class="tr b money pos">+${fmtRub(selInc)}</td>
+                <td data-lbl="Списание выбранных" class="tr b money neg">−${fmtRub(selExp)}</td>
+                <td class="c-hide-empty"></td>
+              </tr>` : ''}
           </tbody>
         </table>
       </div>
     </div>
   `;
 
+  if ($('kSelAll')) {
+    $('kSelAll').indeterminate = someFilteredSelected;
+    $('kSelAll').onchange = (e) => {
+      if (e.target.checked) {
+        filtered.forEach(x => selSet.add(x.id));
+      } else {
+        filtered.forEach(x => selSet.delete(x.id));
+      }
+      STATE.kubSelected = [...selSet];
+      renderKub();
+    };
+  }
+
   bindCardModeToggles(() => renderKub());
   $('kYear').onchange = (e) => { STATE.kubYear = e.target.value; renderKub(); };
+  $('kMonth').onchange = (e) => { STATE.kubMonth = e.target.value; renderKub(); };
   $('kCat').onchange = (e) => { STATE.kubCat = e.target.value; renderKub(); };
-  $('kSearch').oninput = (e) => { STATE.kubSearch = e.target.value; renderKub(); };
-  if ($('kReset')) $('kReset').onclick = () => { STATE.kubYear = 'all'; STATE.kubCat = 'all'; STATE.kubSearch = ''; renderKub(); };
+  $('kDir').onchange = (e) => { STATE.kubDir = e.target.value; renderKub(); };
+  $('kSearch').oninput = (e) => {
+    const pos = { start: e.target.selectionStart, end: e.target.selectionEnd };
+    STATE.kubSearch = e.target.value;
+    renderKub({ keepSearchFocus: pos });
+  };
+  if (opts.keepSearchFocus && $('kSearch')) {
+    const inp = $('kSearch');
+    inp.focus();
+    try { inp.setSelectionRange(opts.keepSearchFocus.start, opts.keepSearchFocus.end); } catch {}
+  }
+  if ($('kReset')) $('kReset').onclick = () => {
+    STATE.kubYear = 'all'; STATE.kubMonth = 'all'; STATE.kubCat = 'all';
+    STATE.kubDir = 'all'; STATE.kubSearch = '';
+    renderKub();
+  };
+  if ($('kSelFiltered')) $('kSelFiltered').onclick = () => {
+    filtered.forEach(x => selSet.add(x.id));
+    STATE.kubSelected = [...selSet];
+    renderKub();
+  };
+  if ($('kClearSel')) $('kClearSel').onclick = () => {
+    STATE.kubSelected = [];
+    renderKub();
+  };
+  if ($('kCopyClip')) $('kCopyClip').onclick = async () => {
+    const targetRows = selItems.length ? selItems : filtered;
+    if (!targetRows.length) return;
+    const tsv = buildKubClipboardTsv(targetRows);
+    const ok = await copyTextToClipboard(tsv);
+    if (ok) toast(`Скопировано в буфер: ${targetRows.length} стр. + итого (готово для Excel)`);
+    else toast('Не удалось скопировать в буфер обмена', 'err');
+  };
+
   document.querySelectorAll('[data-cp-filter]').forEach(tr => tr.onclick = () => {
     STATE.kubSearch = tr.dataset.cpFilter; STATE.kubCat = 'all'; renderKub();
   });
 
   $('kAddAuto').onclick = () => openKubAutoModal();
   $('kAddOp').onclick = () => openKubModal(null);
+  document.querySelectorAll('[data-k-sel]').forEach(chk => chk.onchange = () => {
+    if (chk.checked) selSet.add(chk.dataset.kSel);
+    else selSet.delete(chk.dataset.kSel);
+    STATE.kubSelected = [...selSet];
+    renderKub();
+  });
   document.querySelectorAll('[data-k-edit]').forEach(b => b.onclick = () => {
     const it = all.find(x => x.id === b.dataset.kEdit);
     if (it) openKubModal(it);
   });
   document.querySelectorAll('[data-k-del]').forEach(b => b.onclick = async () => {
     if (!confirm('Удалить операцию из Сейфа КУБ?')) return;
-    STATE.db.kubSafe = all.filter(x => x.id !== b.dataset.kDel);
+    const delId = b.dataset.kDel;
+    STATE.db.kubSafe = all.filter(x => x.id !== delId);
+    STATE.kubSelected = (STATE.kubSelected || []).filter(id => id !== delId);
     await saveVault(); renderKub();
   });
 }
@@ -6326,7 +6506,7 @@ function renderSettings() {
   $('mainView').innerHTML = `
     <div class="phead">
       <div>
-        <div class="ptitle">⚙️ Настройки, автономность и защита <span class="bdg bdg-b" style="vertical-align:middle">v4.5</span></div>
+        <div class="ptitle">⚙️ Настройки, автономность и защита <span class="bdg bdg-b" style="vertical-align:middle">v4.6</span></div>
         <div class="mut" style="font-size:12px">Локальная работа без интернета, облако Dropbox, экспорт Excel и смена мастер-пароля</div>
       </div>
     </div>
