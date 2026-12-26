@@ -478,6 +478,29 @@ tr.row-auto-locked.is-grn td:first-child{box-shadow:inset 3px 0 0 var(--grn)}
   body.card-mode table.tbl-cards tr.row-auto-locked{background:rgba(37,99,235,.08);border-color:rgba(37,99,235,.38);border-style:dashed;box-shadow:inset 3px 0 0 var(--pri)}
   body.card-mode table.tbl-cards tr.row-auto-locked.is-grn{background:rgba(5,150,105,.08);border-color:rgba(5,150,105,.38);box-shadow:inset 3px 0 0 var(--grn)}
 }
+
+/* === v4.19: SINGLE UNIFIED ENTRY MODAL & MANDATORY PLAN/FACT HIGHLIGHTS === */
+.day-pills{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:10px}
+.day-pill{display:inline-flex;align-items:center;gap:4px;padding:4px 9px;border-radius:99px;font-size:11.5px;font-weight:700;border:1px solid var(--brd);background:var(--alt);color:var(--mut);cursor:pointer;transition:all .12s}
+.day-pill:hover{border-color:var(--pri);color:var(--pri)}
+.day-pill.has-val{border-color:rgba(37,99,235,.4);background:var(--pris);color:var(--pri)}
+.day-sec-coll{border:1px solid var(--brd);border-radius:11px;margin-bottom:10px;background:var(--surf);overflow:hidden}
+.day-sec-coll-h{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 11px;cursor:pointer;background:var(--alt);user-select:none;flex-wrap:wrap}
+.day-sec-coll-b{padding:10px 11px;border-top:1px solid var(--brd)}
+.de-car-extra{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:6px;padding-top:6px;border-top:1px dashed var(--brd)}
+.de-firm-top{display:grid;grid-template-columns:24px 125px 1fr 125px 30px;gap:7px;align-items:center}
+.de-kub-top{display:grid;grid-template-columns:24px 105px 120px 145px 1fr 30px;gap:7px;align-items:center}
+.de-dup-warn{padding:8px 11px;border-radius:9px;background:var(--ambs);border:1.5px solid rgba(217,119,6,.55);color:var(--txt);font-size:12px;margin-bottom:8px;font-weight:600}
+.day-sum-grid-4{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;padding:9px 11px;border-radius:10px;background:var(--pris);border:1px solid rgba(37,99,235,.28);margin-top:8px}
+.mand-unpaid-cell{background:var(--reds)!important;color:var(--red)!important;font-weight:700}
+@media(max-width:680px){
+  .de-firm-top,.de-kub-top{grid-template-columns:1fr 34px;gap:6px}
+  .de-firm-top .be-num,.de-kub-top .be-num{display:none}
+  .de-firm-top>*:not(.be-rm),.de-kub-top>*:not(.be-rm){grid-column:1 / -1}
+  .de-firm-top .be-amt,.de-kub-top .be-amt{grid-column:1;grid-row:1}
+  .de-firm-top .be-rm,.de-kub-top .be-rm{grid-column:2;grid-row:1;justify-self:end}
+  .day-sum-grid-4{grid-template-columns:1fr 1fr}
+}
 </style>
 </head>
 <body>
@@ -485,7 +508,7 @@ tr.row-auto-locked.is-grn td:first-child{box-shadow:inset 3px 0 0 var(--grn)}
   <div class="lock-box">
     <div class="lock-top">
       <div class="lock-ico">₽</div>
-      <div><div style="font-size:20px;font-weight:800">FinVault</div><div style="font-size:12px;color:#94a3b8">Единая зашифрованная база • AES-256-GCM • v4.18</div></div>
+      <div><div style="font-size:20px;font-weight:800">FinVault</div><div style="font-size:12px;color:#94a3b8">Единая зашифрованная база • AES-256-GCM • v4.19</div></div>
     </div>
     <div id="unlockView" class="hidden">
       <div id="quickUnlockBox" class="hidden" style="margin-bottom:10px">
@@ -2048,24 +2071,41 @@ function isMandatoryBasement(item) {
 function getEffectiveBudgetMandatory(yr, m, rec) {
   const firmAuto = getFirmAutoExpensesForMonth(yr, m);
   const raw = Array.isArray(rec && rec.mandatory) ? rec.mandatory : [];
+  const allPays = Array.isArray(rec && rec.mandatoryPayments) ? rec.mandatoryPayments : [];
+  const matchedPayIds = new Set();
   const manualItems = [];
   const autoItems = [];
   let legacyFuelConsumed = false;
   let legacyBasConsumed = false;
 
+  const getPaysFor = (mId) => {
+    const list = allPays.filter(p => p && p.mandatoryId === mId);
+    list.forEach(p => matchedPayIds.add(p.id));
+    const sum = round2(list.reduce((a, p) => a + (Number(p.amount) || 0), 0));
+    return { list, sum, isPaid: list.length > 0 };
+  };
+
   for (const item of raw) {
     const stored = round2(Number(item.amount) || 0);
+    const pInfo = getPaysFor(item.id);
     if (isMandatoryFuel(item) && firmAuto.fuel > 0) {
       if (item.extraOnly) {
-        manualItems.push({ ...item, amount: stored, autoSource: null, readOnly: false, autoItems: [] });
+        manualItems.push({
+          ...item, planAmount: stored, paidSum: pInfo.sum, paidItems: pInfo.list, isPaid: pInfo.isPaid,
+          amount: pInfo.isPaid ? pInfo.sum : stored, autoSource: null, readOnly: false, autoItems: []
+        });
       } else if (!legacyFuelConsumed) {
         legacyFuelConsumed = true;
         const extra = round2(stored - firmAuto.fuel);
-        if (extra > 0.5) {
+        if (extra > 0.5 || pInfo.isPaid) {
           manualItems.push({
             ...item,
             name: /сверх|личн/i.test(String(item.name || '')) ? item.name : `${item.name} (сверх фирмы)`,
-            amount: extra,
+            planAmount: Math.max(0, extra),
+            paidSum: pInfo.sum,
+            paidItems: pInfo.list,
+            isPaid: pInfo.isPaid,
+            amount: pInfo.isPaid ? pInfo.sum : Math.max(0, extra),
             formula: '',
             autoSource: null,
             readOnly: false,
@@ -2075,20 +2115,30 @@ function getEffectiveBudgetMandatory(yr, m, rec) {
             autoItems: []
           });
         }
-      } else if (stored > 0) {
-        manualItems.push({ ...item, amount: stored, autoSource: null, readOnly: false, autoItems: [] });
+      } else if (stored > 0 || pInfo.isPaid) {
+        manualItems.push({
+          ...item, planAmount: stored, paidSum: pInfo.sum, paidItems: pInfo.list, isPaid: pInfo.isPaid,
+          amount: pInfo.isPaid ? pInfo.sum : stored, autoSource: null, readOnly: false, autoItems: []
+        });
       }
     } else if (isMandatoryBasement(item) && firmAuto.basement > 0) {
       if (item.extraOnly) {
-        manualItems.push({ ...item, amount: stored, autoSource: null, readOnly: false, autoItems: [] });
+        manualItems.push({
+          ...item, planAmount: stored, paidSum: pInfo.sum, paidItems: pInfo.list, isPaid: pInfo.isPaid,
+          amount: pInfo.isPaid ? pInfo.sum : stored, autoSource: null, readOnly: false, autoItems: []
+        });
       } else if (!legacyBasConsumed) {
         legacyBasConsumed = true;
         const extra = round2(stored - firmAuto.basement);
-        if (extra > 0.5) {
+        if (extra > 0.5 || pInfo.isPaid) {
           manualItems.push({
             ...item,
             name: /сверх|личн/i.test(String(item.name || '')) ? item.name : `${item.name} (сверх фирмы)`,
-            amount: extra,
+            planAmount: Math.max(0, extra),
+            paidSum: pInfo.sum,
+            paidItems: pInfo.list,
+            isPaid: pInfo.isPaid,
+            amount: pInfo.isPaid ? pInfo.sum : Math.max(0, extra),
             formula: '',
             autoSource: null,
             readOnly: false,
@@ -2098,12 +2148,51 @@ function getEffectiveBudgetMandatory(yr, m, rec) {
             autoItems: []
           });
         }
-      } else if (stored > 0) {
-        manualItems.push({ ...item, amount: stored, autoSource: null, readOnly: false, autoItems: [] });
+      } else if (stored > 0 || pInfo.isPaid) {
+        manualItems.push({
+          ...item, planAmount: stored, paidSum: pInfo.sum, paidItems: pInfo.list, isPaid: pInfo.isPaid,
+          amount: pInfo.isPaid ? pInfo.sum : stored, autoSource: null, readOnly: false, autoItems: []
+        });
       }
     } else {
-      manualItems.push({ ...item, amount: stored, autoSource: null, readOnly: false, autoItems: [] });
+      manualItems.push({
+        ...item,
+        planAmount: stored,
+        paidSum: pInfo.sum,
+        paidItems: pInfo.list,
+        isPaid: pInfo.isPaid,
+        amount: pInfo.isPaid ? pInfo.sum : stored,
+        autoSource: null,
+        readOnly: false,
+        autoItems: []
+      });
     }
+  }
+
+  // Keep any orphan mandatoryPayments whose planned row was removed so paid sums are never lost
+  const orphanByKey = new Map();
+  for (const p of allPays) {
+    if (!p || matchedPayIds.has(p.id)) continue;
+    const k = p.mandatoryId || p.mandatoryName || 'Прочий обязательный';
+    if (!orphanByKey.has(k)) orphanByKey.set(k, { name: p.mandatoryName || 'Обязательный платёж', list: [] });
+    orphanByKey.get(k).list.push(p);
+  }
+  for (const [k, grp] of orphanByKey.entries()) {
+    const sum = round2(grp.list.reduce((a, p) => a + (Number(p.amount) || 0), 0));
+    manualItems.push({
+      id: '__paid_' + k,
+      name: grp.name,
+      planAmount: 0,
+      paidSum: sum,
+      paidItems: grp.list,
+      isPaid: true,
+      amount: sum,
+      formula: '',
+      autoSource: null,
+      readOnly: false,
+      isOrphanPaid: true,
+      autoItems: []
+    });
   }
 
   if (firmAuto.fuel > 0) {
@@ -2111,6 +2200,10 @@ function getEffectiveBudgetMandatory(yr, m, rec) {
       id: '__auto_fuel',
       name: 'Топливо',
       amount: firmAuto.fuel,
+      planAmount: firmAuto.fuel,
+      paidSum: firmAuto.fuel,
+      paidItems: [],
+      isPaid: true,
       formula: '',
       autoSource: 'firm_fuel',
       autoVirtual: true,
@@ -2124,6 +2217,10 @@ function getEffectiveBudgetMandatory(yr, m, rec) {
       id: '__auto_basement',
       name: 'Аренда подвала',
       amount: firmAuto.basement,
+      planAmount: firmAuto.basement,
+      paidSum: firmAuto.basement,
+      paidItems: [],
+      isPaid: true,
       formula: '',
       autoSource: 'firm_basement',
       autoVirtual: true,
@@ -2133,7 +2230,14 @@ function getEffectiveBudgetMandatory(yr, m, rec) {
     });
   }
 
-  return { items: [...manualItems, ...autoItems], manualItems, autoItems, firmAuto };
+  const items = [...manualItems, ...autoItems];
+  const unpaidItems = items.filter(x => !x.isPaid);
+  return {
+    items, manualItems, autoItems, firmAuto,
+    unpaidItems,
+    unpaidCount: unpaidItems.length,
+    paidCount: items.length - unpaidItems.length
+  };
 }
 
 function getBudgetLinkedIncomeInfo(yr, m, rec) {
@@ -2230,6 +2334,9 @@ function computeBudgetYear(yr) {
     res.push({
       month: m, rec, hasIncomesYear, prevBalance, incomeGeneral, returnsFirm, returnsShop,
       totalInflow, totalAvailable, mandatoryTotal, effectiveMandatory, firmAuto: effMand.firmAuto,
+      unpaidMandatoryCount: effMand.unpaidCount,
+      paidMandatoryCount: effMand.paidCount,
+      unpaidMandatoryNames: effMand.unpaidItems.map(u => u.name),
       firmOtherTotal, firmOtherItems,
       expensesTotal, allExpensesTotal, netExpenses, netMonth, endBalance
     });
@@ -2512,10 +2619,10 @@ function renderBudget() {
         <div class="kval money ${cur.netMonth>=0?'pos':'neg'}">${cur.netMonth>=0?'+':''}${fmtRub(cur.netMonth)}</div>
         <div class="ksub">Приход ${fmtRub(cur.totalInflow)} − Расход ${fmtRub(monthTotalSpent)} (без прошл. ост.)</div>
       </div>
-      <div class="kpi">
-        <div class="klbl">Обязательные расходы</div>
-        <div class="kval money">${fmtRub(cur.mandatoryTotal)}</div>
-        <div class="ksub">${cur.effectiveMandatory.length} статей${(cur.firmAuto.fuel > 0 || cur.firmAuto.basement > 0) ? ' • 🔒 Топл./подвал авто' : ''}</div>
+      <div class="kpi" style="${cur.unpaidMandatoryCount ? 'border-color:rgba(220,38,38,.45)' : ''}">
+        <div class="klbl">Обязательные расходы (план / факт)</div>
+        <div class="kval money ${cur.unpaidMandatoryCount ? 'neg' : ''}">${fmtRub(cur.mandatoryTotal)}</div>
+        <div class="ksub">Внесено <b>${cur.paidMandatoryCount}</b> из ${cur.effectiveMandatory.length}${cur.unpaidMandatoryCount ? ` • <span class="neg b">не внесено: ${cur.unpaidMandatoryCount}</span>` : ' • <span class="pos b">все внесены ✓</span>'}</div>
       </div>
       <div class="kpi">
         <div class="klbl">Повседневные + фирма</div>
@@ -2528,7 +2635,7 @@ function renderBudget() {
       <div class="card">
         <div class="chead">
           <div class="ctitle">Доходы и остаток месяца</div>
-          <button id="bEditInc" class="btn btn-out btn-xs">✏️ Возвраты / остаток</button>
+          <button id="bEditInc" class="btn btn-out btn-xs" title="Задать переходящий остаток прошлого месяца (доходы и возвраты вводятся через «📅 Ввод за дату»)">⚙️ Нач. остаток</button>
         </div>
         <table>
           ${cur.hasIncomesYear ? `
@@ -2571,48 +2678,65 @@ function renderBudget() {
 
       <div class="card">
         <div class="chead">
-          <div class="ctitle">Обязательные расходы</div>
+          <div>
+            <div class="ctitle">Обязательные расходы (план месяца)</div>
+            <div class="mut" style="font-size:11px">Красные — ещё не внесены через «📅 Ввод за дату»</div>
+          </div>
           <div class="tbar">
-            ${STATE.budgetMonth > 1 ? `<button id="bCopyMand" class="btn btn-out btn-xs">📋 Из прошл. мес.</button>` : ''}
-            <button id="bAddMand" class="btn btn-pri btn-xs">+ Статья</button>
+            ${STATE.budgetMonth > 1 ? `<button id="bCopyMand" class="btn btn-out btn-xs" title="Скопировать список планируемых статей из прошлого месяца">📋 План из прошл. мес.</button>` : ''}
+            <button id="bAddMand" class="btn btn-out btn-xs" title="Добавить планируемую статью на этот месяц">+ В план</button>
           </div>
         </div>
         <div class="twrap">
           <table>
-            <thead><tr><th>Статья</th><th class="tr">Сумма</th><th style="width:68px"></th></tr></thead>
+            <thead><tr><th>Статья (план / статус)</th><th class="tr">Сумма</th><th style="width:118px"></th></tr></thead>
             <tbody>
               ${cur.effectiveMandatory.length ? cur.effectiveMandatory.map(m => {
                 const isLocked = !!m.readOnly;
                 if (isLocked) {
                   const autoTip = (m.autoItems && m.autoItems.length)
-                    ? 'Автоматически из родительского раздела «Через фирму» (только чтение): ' + m.autoItems.map(x => `${x.date} ${x.agent}: ${fmtNum(x.amount)}`).join('; ')
-                    : 'Автоматически из родительского раздела «Через фирму» (недоступно для редактирования здесь)';
+                    ? 'Внесено через «Через фирму»: ' + m.autoItems.map(x => `${x.date} ${x.agent}: ${fmtNum(x.amount)}`).join('; ')
+                    : 'Автоматически из «Через фирму»';
+                  const firstAutoDt = (m.autoItems && m.autoItems[0] && m.autoItems[0].date) || '';
                   return `
                   <tr class="row-auto-locked" title="${esc(autoTip)}">
                     <td>
-                      <div class="b">${esc(m.name)} <span class="auto-lock-bdg" style="margin-left:4px">🔒 авто из «Через фирму»</span></div>
+                      <div class="b">${esc(m.name)} <span class="bdg bdg-g" style="margin-left:4px;font-size:10px">✅ Внесено</span> <span class="auto-lock-bdg" style="margin-left:2px">🔒 Фирма</span></div>
                       ${m.autoItems && m.autoItems.length ? `<div class="mut" style="font-size:11px">${m.autoItems.map(x => `${esc(fmtShortDateRu(x.date))} ${esc(x.agent)}: ${fmtNum(x.amount)}`).join(' + ')}</div>` : ''}
                     </td>
                     <td class="tr b money" style="color:var(--pri)">${fmtRub(m.amount)}</td>
                     <td class="tr" style="white-space:nowrap">
-                      <button type="button" class="btn btn-xs btn-out" data-go-firm-m="${esc(m.autoSource)}" title="Редактируется в родительском разделе «Через фирму» — нажмите для перехода">↗</button>
+                      ${firstAutoDt ? `<button type="button" class="btn btn-xs btn-out" data-m-open-day="${esc(firstAutoDt)}" data-m-sec="firm" title="Открыть дату в едином окне ввода">📅</button>` : ''}
+                      <button type="button" class="btn btn-xs btn-out" data-go-firm-m="${esc(m.autoSource)}" title="Перейти к таблице «Через фирму»">↗</button>
                     </td>
                   </tr>`;
                 }
+                const isPaid = !!m.isPaid;
+                const firstPayDt = (m.paidItems && m.paidItems[0] && m.paidItems[0].date) || '';
+                const planDiff = isPaid && m.planAmount > 0 && Math.abs(m.paidSum - m.planAmount) > 0.5;
                 return `
-                <tr>
+                <tr class="${isPaid ? 'settled' : 'row-mismatch'}" title="${isPaid ? 'Оплачено и внесено через «📅 Ввод за дату»' : 'Плановая позиция ещё НЕ внесена напрямую через форму «📅 Ввод за дату»'}">
                   <td>
-                    ${esc(m.name)}
-                    ${m.isLegacySplit ? `<span class="bdg" style="margin-left:4px;font-size:10px" title="Личная часть сверх суммы из «Через фирму» (${fmtRub(m.firmSum)})">ручн. сверх фирмы</span>` : ''}
-                    ${m.formula ? `<div class="mut" style="font-size:11px">=${esc(m.formula)}</div>` : ''}
+                    <div class="b ${isPaid ? '' : 'neg'}">
+                      ${esc(m.name)}
+                      ${isPaid
+                        ? `<span class="bdg bdg-g" style="margin-left:4px;font-size:10px">✅ Внесено</span>`
+                        : `<span class="bdg bdg-r" style="margin-left:4px;font-size:10px">⏳ План — не внесено</span>`}
+                      ${m.isLegacySplit ? `<span class="bdg" style="margin-left:3px;font-size:10px" title="Личная часть сверх суммы фирмы (${fmtRub(m.firmSum)})">сверх фирмы</span>` : ''}
+                    </div>
+                    ${isPaid && m.paidItems && m.paidItems.length
+                      ? `<div class="mut" style="font-size:11px">${m.paidItems.map(p => `${esc(fmtShortDateRu(p.date))}${p.desc ? ' ' + esc(p.desc) : ''}: ${fmtNum(p.amount)}`).join(' + ')}${planDiff ? ` • план: ${fmtNum(m.planAmount)}` : ''}</div>`
+                      : (m.formula ? `<div class="mut" style="font-size:11px">план =${esc(m.formula)}</div>` : '')}
                   </td>
-                  <td class="tr b money">${fmtRub(m.amount)}</td>
-                  <td class="tr">
-                    <button class="btn btn-xs btn-out" data-m-edit="${esc(m.id)}">✏️</button>
-                    <button class="btn btn-xs btn-out" data-m-del="${esc(m.id)}">🗑</button>
+                  <td class="tr b money ${isPaid ? 'pos' : 'neg'}">${fmtRub(m.amount)}</td>
+                  <td class="tr" style="white-space:nowrap">
+                    ${isPaid
+                      ? `<button class="btn btn-xs btn-out" data-m-open-day="${esc(firstPayDt)}" data-m-sec="expenses" title="Открыть платёж в «📅 Ввод за дату»">📅</button>`
+                      : `<button class="btn btn-xs btn-pri" data-m-pay="${esc(m.id)}" title="Внести фактический расход через «📅 Ввод за дату»">📅 Внести</button>`}
+                    ${!m.isOrphanPaid ? `<button class="btn btn-xs btn-out" data-m-edit="${esc(m.id)}" title="Изменить плановую сумму">⚙️</button><button class="btn btn-xs btn-out" data-m-del="${esc(m.id)}" title="Удалить из плана">🗑</button>` : ''}
                   </td>
                 </tr>`;
-              }).join('') : '<tr><td colspan="3" class="mut">Нет обязательных расходов</td></tr>'}
+              }).join('') : '<tr><td colspan="3" class="mut">План обязательных расходов на месяц пуст</td></tr>'}
               <tr style="border-top:2px solid var(--brd)"><td class="b">Итого обязательных</td><td class="tr b money">${fmtRub(cur.mandatoryTotal)}</td><td></td></tr>
             </tbody>
           </table>
@@ -2666,8 +2790,7 @@ function renderBudget() {
                 </td>
                 <td class="c-val tr b money">${fmtRub(g.total)}</td>
                 <td class="c-acts tr">
-                  <button class="btn btn-xs btn-out" data-ed-day="${esc(g.date)}" title="Добавить или изменить траты за этот день">✏️ / ＋</button>
-                  <button class="btn btn-xs btn-out" data-del-day="${esc(g.date)}" title="Удалить все траты за этот день">🗑</button>
+                  <button class="btn btn-xs btn-out" data-ed-day="${esc(g.date)}" title="Открыть дату в едином окне «📅 Ввод за дату»">📅 Открыть</button>
                 </td>
               </tr>`;
             }).join('') : '<tr class="tbl-empty-row"><td colspan="4" class="mut">Трат в этом месяце пока нет</td></tr>'}
@@ -2727,7 +2850,7 @@ function renderBudget() {
               <tr style="cursor:pointer;${x.month===STATE.budgetMonth?'background:var(--pris)':''}" data-jump-m="${x.month}">
                 <td class="b">${MONTHS_RU[x.month-1]}${badK?`<span class="inc-dot" title="${esc(warnTxt)}"></span>`:''}</td>
                 <td class="tr money ${badK?'neg b':''}" title="${esc(warnTxt)}">${fmtRub(x.totalInflow)}</td>
-                <td class="tr money">${fmtRub(x.mandatoryTotal)}</td>
+                <td class="tr money ${x.unpaidMandatoryCount ? 'mand-unpaid-cell' : ''}" title="${x.unpaidMandatoryCount ? `Не внесены через «📅 Ввод за дату» (${x.unpaidMandatoryCount}): ${x.unpaidMandatoryNames.join(', ')}` : 'Все обязательные статьи внесены'}">${fmtRub(x.mandatoryTotal)}${x.unpaidMandatoryCount ? `<div style="font-size:10px;line-height:1.1">⏳ ${x.unpaidMandatoryCount} не внес.</div>` : ''}</td>
                 <td class="tr money">${fmtRub(x.expensesTotal)}</td>
                 <td class="tr money" style="${x.firmOtherTotal?'color:var(--pri);font-weight:600':''}" title="${esc(firmTip)}">${x.firmOtherTotal ? fmtRub(x.firmOtherTotal) : '<span class="mut">—</span>'}</td>
                 <td class="tr money ${x.netMonth>=0?'pos':'neg'}">${x.netMonth>=0?'+':''}${fmtRub(x.netMonth)}</td>
@@ -2812,6 +2935,16 @@ function renderBudget() {
   $('bAddMand').onclick = () => openMandatoryModal(cur, null);
   $('bAddExp').onclick = $('bAddExp2').onclick = () => openBudgetExpenseModal(cur, null);
 
+  document.querySelectorAll('[data-m-pay]').forEach(b => b.onclick = () => {
+    const mId = b.dataset.mPay;
+    const today = todayIso();
+    const pref = `${STATE.budgetYear}-${String(STATE.budgetMonth).padStart(2,'0')}`;
+    const dt = today.startsWith(pref) ? today : `${pref}-01`;
+    openDayEntryModal(dt, 'expenses', { preselectMandatoryId: mId });
+  });
+  document.querySelectorAll('[data-m-open-day]').forEach(b => b.onclick = () => {
+    openDayEntryModal(b.dataset.mOpenDay, b.dataset.mSec || 'expenses');
+  });
   document.querySelectorAll('[data-m-edit]').forEach(b => b.onclick = () => {
     const id = b.dataset.mEdit;
     const effItem = cur.effectiveMandatory.find(x => x.id === id);
@@ -2822,85 +2955,51 @@ function renderBudget() {
     const id = b.dataset.mDel;
     const effItem = cur.effectiveMandatory.find(x => x.id === id);
     if (effItem && effItem.readOnly) return;
-    if (!confirm('Удалить ручную статью обязательных расходов? (Автостроки из «Через фирму» сохранятся)')) return;
+    if (!confirm('Удалить эту плановую статью из списка обязательных расходов месяца?')) return;
     cur.rec.mandatory = cur.rec.mandatory.filter(x => x.id !== id);
     await saveVault(); renderBudget();
   });
   document.querySelectorAll('[data-ed-day]').forEach(b => b.onclick = () => {
-    openBudgetExpenseModal(cur, b.dataset.edDay);
-  });
-  document.querySelectorAll('[data-del-day]').forEach(b => b.onclick = async () => {
-    const dt = b.dataset.delDay;
-    const dayItems = (cur.rec.expenses || []).filter(x => x.date === dt);
-    const daySum = round2(dayItems.reduce((a, x) => a + (Number(x.amount) || 0), 0));
-    const hasFirmLinks = dayItems.some(x => x.firmId || x.toFirm);
-    const extraMsg = hasFirmLinks ? '\n\nЗаписи в «Через фирму» при этом сохраняются.' : '';
-    if (!confirm(`Удалить все траты из Бюджета за ${dt} (${dayItems.length} поз. на сумму ${fmtRub(daySum)})?${extraMsg}`)) return;
-    const carIds = new Set(dayItems.map(x => x.carId).filter(Boolean));
-    cur.rec.expenses = cur.rec.expenses.filter(x => x.date !== dt);
-    if (carIds.size && Array.isArray(STATE.db.carExpenses)) {
-      STATE.db.carExpenses = STATE.db.carExpenses.filter(x => !carIds.has(x.id));
-    }
-    await saveVault(); renderBudget();
-    toast(hasFirmLinks ? `Траты за ${dt} удалены из Бюджета («Через фирму» сохранено)` : `Траты за ${dt} удалены`, 'warn');
+    openDayEntryModal(b.dataset.edDay, 'expenses');
   });
 }
 
 function openBudgetIncomeModal(cur) {
   const hasOvr = cur.rec.prevBalanceOverride !== null && cur.rec.prevBalanceOverride !== undefined;
   const fMap = cur.rec.formulas || {};
-  const lockInc = !!cur.hasIncomesYear;
-  openModal(`Доходы и возвраты — ${MONTHS_RU[cur.month-1]} ${STATE.budgetYear}`, `
-    ${lockInc ? `
-      <div class="fld">
-        <div class="sn-kub-head">
-          <label>Общий доход <span class="auto-lock-bdg">🔒 авто из «Доходы»</span></label>
-          <button type="button" id="biGoInc" class="btn btn-xs btn-out">↗ Доходы</button>
-        </div>
-        <input id="biGen" class="inp inp-locked" value="${esc(cur.incomeGeneral)}" readonly>
-        <div id="biGenH" class="chint">Все доходы месяца (ЗП, прибыль, покупки, НДС, семья) подтягиваются автоматически</div>
-      </div>
-    ` : `
-      <div class="fld"><label>Общий доход (сохраняет все слагаемые, напр. 310390+15227)</label><input id="biGen" class="inp" value="${esc(fMap.incomeGeneral || cur.rec.incomeGeneral)}"><div id="biGenH" class="chint"></div></div>
-    `}
-    <div class="fld"><label>Возвраты Стройрек (поддерживает формулы)</label><input id="biFirm" class="inp" value="${esc(fMap.returnsFirm || cur.rec.returnsFirm)}"><div id="biFirmH" class="chint"></div></div>
-    <div class="fld"><label>Возвраты магазины / покупки (поддерживает формулы)</label><input id="biShop" class="inp" value="${esc(fMap.returnsShop || cur.rec.returnsShop)}"><div id="biShopH" class="chint"></div></div>
+  openModal(`⚙️ Начальный остаток — ${MONTHS_RU[cur.month-1]} ${STATE.budgetYear}`, `
+    <div class="lstat" style="margin-top:0;margin-bottom:10px;background:var(--alt);color:var(--txt);border-color:var(--brd)">
+      Все доходы и возвраты вводятся только через единое окно <b>«📅 Ввод за дату»</b>. Здесь задаётся только переходящий остаток на начало месяца (если нужен ручной перенос вместо автоматического).
+    </div>
     <label class="chk"><input type="checkbox" id="biUseOvr" ${hasOvr?'checked':''}> Задать «Остаток прошлого месяца» вручную (иначе автоперенос)</label>
     <div class="fld ${hasOvr?'':'hidden'}" id="biOvrWrap"><label>Остаток прошлого месяца (поддерживает формулы)</label><input id="biOvr" class="inp" value="${esc(hasOvr ? (fMap.prevBalanceOverride || cur.rec.prevBalanceOverride) : cur.prevBalance)}"><div id="biOvrH" class="chint"></div></div>
-    <div class="mfoot"><button id="biSave" class="btn btn-pri">Сохранить</button></div>
+    <div class="mfoot">
+      <button type="button" id="biGoDay" class="btn btn-out">📅 Ввод за дату</button>
+      <button id="biSave" class="btn btn-pri">Сохранить</button>
+    </div>
   `, (close) => {
-    if (!lockInc) bindCalcPreview($('biGen'), $('biGenH'));
-    if ($('biGoInc')) $('biGoInc').onclick = () => { close(); STATE.incomeYear = STATE.budgetYear; switchTab('incomes'); };
-    bindCalcPreview($('biFirm'), $('biFirmH'));
-    bindCalcPreview($('biShop'), $('biShopH'));
     bindCalcPreview($('biOvr'), $('biOvrH'));
     $('biUseOvr').onchange = (e) => $('biOvrWrap').classList.toggle('hidden', !e.target.checked);
+    $('biGoDay').onclick = () => {
+      close();
+      const today = todayIso();
+      const pref = `${STATE.budgetYear}-${String(STATE.budgetMonth).padStart(2,'0')}`;
+      openDayEntryModal(today.startsWith(pref) ? today : `${pref}-01`, 'incomes');
+    };
     $('biSave').onclick = async () => {
-      const f = safeEvalMath($('biFirm').value), s = safeEvalMath($('biShop').value);
-      if (!f.ok || !s.ok) { toast('Проверьте формулы', 'err'); return; }
       if (!cur.rec.formulas) cur.rec.formulas = {};
-      const setF = (key, rawVal) => {
-        const expr = extractFormula(rawVal);
-        if (expr) cur.rec.formulas[key] = expr;
-        else delete cur.rec.formulas[key];
-      };
-      if (!lockInc) {
-        const g = safeEvalMath($('biGen').value);
-        if (!g.ok) { toast('Проверьте формулу дохода', 'err'); return; }
-        cur.rec.incomeGeneral = g.value; setF('incomeGeneral', $('biGen').value);
-      }
-      cur.rec.returnsFirm = f.value; setF('returnsFirm', $('biFirm').value);
-      cur.rec.returnsShop = s.value; setF('returnsShop', $('biShop').value);
       if ($('biUseOvr').checked) {
         const o = safeEvalMath($('biOvr').value);
         if (!o.ok) { toast('Неверный остаток', 'err'); return; }
         cur.rec.prevBalanceOverride = o.value;
-        setF('prevBalanceOverride', $('biOvr').value);
+        const expr = extractFormula($('biOvr').value);
+        if (expr) cur.rec.formulas.prevBalanceOverride = expr;
+        else delete cur.rec.formulas.prevBalanceOverride;
       } else {
         cur.rec.prevBalanceOverride = null;
         delete cur.rec.formulas.prevBalanceOverride;
       }
-      await saveVault(); close(); renderBudget(); toast('Сохранено');
+      await saveVault(); close(); renderBudget(); toast('Остаток сохранён');
     };
   });
 }
@@ -2964,7 +3063,7 @@ function openMandatoryModal(cur, item, effItem = null) {
   const view = effItem || item;
   const firmAuto = cur.firmAuto || { fuel: 0, basement: 0 };
 
-  openModal(view ? 'Редактировать обязательный расход' : 'Новый обязательный расход', `
+  openModal(view ? '⚙️ Изменить план обязательного расхода' : '📌 Добавить в план обязательных расходов', `
     ${!view && tpl.length ? `<div class="pgrid">${tpl.map(t => `<button class="pbtn" type="button" data-tpl="${esc(t)}">${esc(t)}</button>`).join('')}</div>` : ''}
     ${(effItem && effItem.isLegacySplit) ? `
       <div class="lstat" style="margin-top:0;margin-bottom:10px;background:var(--pris);color:var(--txt);border-color:rgba(37,99,235,.3)">
@@ -3089,22 +3188,60 @@ function openBudgetExpenseModal(cur, targetDateOrItem) {
   openDayEntryModal(dt);
 }
 
-function openDayEntryModal(initialDate) {
+function openDayEntryModal(initialDate, focusSection = 'expenses', opts = {}) {
   if (!STATE.db) return;
   ensureNavAndTables(STATE.db);
   const baseCats = ['Повседневные','Продукты','Дети','Дом и ремонт','Одежда','Здоровье','Авто','Отдых и кафе','Подарки','Прочее'];
-  const vatRate = STATE.db.settings.defaultVatRate || 20;
+  const firmTypes = ['счёт','топл. Карта','нал Усов','карта фирмы'];
+  const defVatRate = STATE.db.settings.defaultVatRate || 20;
+  const defAutoRate = Number(STATE.db.settings.autoRatePerKm) || 30;
+  const autoRoutes = STATE.db.settings.autoRoutes || [];
 
   let activeDate = initialDate || todayIso();
-  let syncBudgetInc = localStorage.getItem('fv_day_sync_bud') !== '0';
+  const normFocus = (focusSection === 'budget' || focusSection === 'analytics') ? 'expenses' : (focusSection || 'expenses');
 
-  const makeEmptyExp = () => ({
-    id: null, amountText: '', category: 'Повседневные', desc: '',
-    toFirm: false, toCar: false, firmId: null, carId: null
+  let openFirmSec = normFocus === 'firm';
+  let openKubSec = normFocus === 'kub';
+  let openSnapSec = normFocus === 'savings';
+
+  const makeEmptyExp = (target = 'cat:Повседневные', amountText = '') => ({
+    id: null, amountText, target, desc: '',
+    toCar: normFocus === 'car', carKm: '', carVol: '', carId: null,
+    legacyToFirm: false, legacyFirmId: null
   });
-  const makeEmptyInc = () => ({
-    id: null, amountText: '', target: 'inc:other', desc: ''
+  const makeEmptyInc = () => ({ id: null, amountText: '', target: 'inc:other', desc: '' });
+  const makeEmptyFirm = () => ({
+    id: null, amountText: '', agent: '', type: 'счёт',
+    hasVat: true, vatRate: defVatRate, writtenOff: false,
+    toCar: false, carKm: '', carVol: '', carId: null
   });
+  const makeEmptyKub = (isAutoTrip = false) => ({
+    id: null, dir: 'expense', amountText: '',
+    category: isAutoTrip ? 'Авто / поездки' : 'ЗП Усов',
+    desc: isAutoTrip ? 'Авто' : '',
+    counterparty: isAutoTrip ? 'Усов' : '',
+    note: '', reconciled: false,
+    isAutoTrip: !!isAutoTrip,
+    kmText: '', rate: defAutoRate, extraText: '0', roundTrip: false,
+    linkBudget: !!isAutoTrip,
+    settleFirmVat: false,
+    origLinkedIncCol: null, origLinkedBud: false
+  });
+
+  const getPlannedMandForDate = (dt) => {
+    const { yStr, mNum, bucket } = getBudgetExpensesBucket(dt);
+    const eff = getEffectiveBudgetMandatory(yStr, mNum, bucket);
+    return (bucket.mandatory || []).map(item => {
+      const mInfo = eff.items.find(x => x.id === item.id);
+      return {
+        id: item.id,
+        name: item.name,
+        planAmount: round2(Number(item.amount) || 0),
+        isPaid: mInfo ? !!mInfo.isPaid : false,
+        paidSum: mInfo ? (mInfo.paidSum || 0) : 0
+      };
+    });
+  };
 
   const getIncomeTargetsForDate = (dt) => {
     const yStr = String(dt || todayIso()).split('-')[0] || STATE.incomeYear || '2026';
@@ -3113,43 +3250,159 @@ function openDayEntryModal(initialDate) {
     return [
       ...cols
         .filter(c => c.key !== 'firm_buy' && c.key !== 'vat_comp')
-        .map(c => ({ value: 'inc:' + c.key, label: c.key === 'firm_zp' ? 'Доходы → ЗП Стройрек (ручная часть / оф. ЗП)' : ('Доходы → ' + c.label) })),
-      { value: 'ret:firm', label: 'Бюджет → Возвраты Стройрек' },
-      { value: 'ret:shop', label: 'Бюджет → Возвраты магазины' }
+        .map(c => ({
+          value: 'inc:' + c.key,
+          label: c.key === 'firm_zp' ? 'Доходы → ЗП Стройрек (ручная часть / оф. ЗП)' : ('Доходы → ' + c.label)
+        })),
+      { value: 'ret:shop', label: 'Бюджет → Возвраты магазины' },
+      { value: 'ret:firm', label: 'Бюджет → Возвраты Стройрек (ручн., не из КУБ)' }
     ];
   };
 
   let expRows = [];
   let incRows = [];
+  let firmRows = [];
+  let kubRows = [];
+  let legacyCarRows = [];
+  let snapState = null;
 
-  const loadDay = (dt) => {
+  const findCarById = (cid) => cid ? (STATE.db.carExpenses || []).find(c => c.id === cid) || null : null;
+
+  const loadDay = (dt, extraOpts = {}) => {
     activeDate = dt;
     const { bucket } = getBudgetExpensesBucket(dt);
+    const usedCarIds = new Set();
+
+    // 1. Everyday expenses + Mandatory payments on dt
     const exList = (bucket.expenses || []).filter(x => x.date === dt);
-    expRows = exList.map(x => ({
-      id: x.id,
-      amountText: x.formula || String(x.amount ?? ''),
-      category: x.category || 'Повседневные',
-      desc: x.desc || '',
-      toFirm: !!x.toFirm,
-      toCar: !!x.toCar,
-      firmId: x.firmId || null,
-      carId: x.carId || null
-    }));
+    const mpList = (bucket.mandatoryPayments || []).filter(x => x.date === dt);
+    expRows = [
+      ...mpList.map(p => {
+        const cItem = findCarById(p.carId);
+        if (p.carId) usedCarIds.add(p.carId);
+        return {
+          id: p.id, amountText: p.formula || String(p.amount ?? ''),
+          target: 'mand:' + p.mandatoryId,
+          desc: p.desc || '',
+          toCar: !!p.toCar || !!cItem,
+          carKm: cItem && cItem.mileage != null ? String(cItem.mileage) : '',
+          carVol: cItem && cItem.volume != null ? String(cItem.volume) : '',
+          carId: p.carId || null,
+          legacyToFirm: false, legacyFirmId: null
+        };
+      }),
+      ...exList.map(x => {
+        const cItem = findCarById(x.carId);
+        if (x.carId) usedCarIds.add(x.carId);
+        return {
+          id: x.id, amountText: x.formula || String(x.amount ?? ''),
+          target: 'cat:' + (x.category || 'Повседневные'),
+          desc: x.desc || '',
+          toCar: !!x.toCar || !!cItem,
+          carKm: cItem && cItem.mileage != null ? String(cItem.mileage) : '',
+          carVol: cItem && cItem.volume != null ? String(cItem.volume) : '',
+          carId: x.carId || null,
+          legacyToFirm: !!x.toFirm, legacyFirmId: x.firmId || null
+        };
+      })
+    ];
+    if (extraOpts.preselectMandatoryId) {
+      const mPlan = getPlannedMandForDate(dt).find(x => x.id === extraOpts.preselectMandatoryId);
+      if (mPlan) {
+        expRows.push(makeEmptyExp('mand:' + mPlan.id, mPlan.planAmount ? String(mPlan.planAmount) : ''));
+      }
+    }
     if (!expRows.length) expRows = [makeEmptyExp()];
 
+    // 2. Manual daily incomes on dt
     const inList = (STATE.db.dailyIncomes || []).filter(x => x.date === dt);
     incRows = inList.map(x => ({
-      id: x.id,
-      amountText: x.formula || String(x.amount ?? ''),
-      target: x.target || 'inc:other',
-      desc: x.desc || ''
+      id: x.id, amountText: x.formula || String(x.amount ?? ''),
+      target: x.target || 'inc:other', desc: x.desc || ''
     }));
+
+    // 3. Firm purchases on dt
+    const fList = ((STATE.db.firmExpenses && STATE.db.firmExpenses.items) || []).filter(x => x.date === dt);
+    firmRows = fList.map(x => {
+      const cItem = findCarById(x.carId);
+      if (x.carId) usedCarIds.add(x.carId);
+      return {
+        id: x.id, amountText: x.formula || String(x.amount ?? ''),
+        agent: x.agent || '', type: x.type || 'счёт',
+        hasVat: !!x.hasVat, vatRate: Number(x.vatRate) || defVatRate,
+        writtenOff: !!x.writtenOff,
+        toCar: !!cItem,
+        carKm: cItem && cItem.mileage != null ? String(cItem.mileage) : '',
+        carVol: cItem && cItem.volume != null ? String(cItem.volume) : '',
+        carId: x.carId || null
+      };
+    });
+    if (firmRows.length > 0) openFirmSec = true;
+
+    // 4. KUB Safe operations on dt
+    const kList = (STATE.db.kubSafe || []).filter(x => x.date === dt);
+    kubRows = kList.map(x => {
+      const isInc = (Number(x.income) || 0) > 0 && (Number(x.expense) || 0) === 0;
+      const amt = isInc ? x.income : x.expense;
+      const bLink = getKubBudgetLink(x);
+      return {
+        id: x.id, dir: isInc ? 'income' : 'expense',
+        amountText: x.formula || String(amt ?? ''),
+        category: x.category || 'Расходы / прочее',
+        desc: x.desc || '', counterparty: x.counterparty || '',
+        note: x.note || '', reconciled: !!x.reconciled,
+        isAutoTrip: false, kmText: '', rate: defAutoRate, extraText: '0', roundTrip: false,
+        linkBudget: !!bLink,
+        settleFirmVat: false,
+        origLinkedIncCol: (getKubIncomeLink(x) || {}).col || null,
+        origLinkedBud: !!bLink
+      };
+    });
+    if (extraOpts.autoAddKubTrip) {
+      kubRows.push(makeEmptyKub(true));
+      openKubSec = true;
+    }
+    if (kubRows.length > 0) openKubSec = true;
+
+    // 5. Legacy standalone Car records on dt (not linked to Budget or Firm)
+    legacyCarRows = (STATE.db.carExpenses || [])
+      .filter(c => c.date === dt && !usedCarIds.has(c.id))
+      .map(c => ({
+        id: c.id, amountText: c.formula || String(c.amount ?? ''),
+        purpose: c.purpose || '',
+        mileage: c.mileage != null ? String(c.mileage) : '',
+        volume: c.volume != null ? String(c.volume) : '',
+        note: c.note || ''
+      }));
+
+    // 6. Savings snapshot on dt
+    const snaps = (STATE.db.savings && STATE.db.savings.snapshots) || [];
+    const accs = (STATE.db.savings && STATE.db.savings.accounts) || [];
+    const existingSnap = snaps.find(s => s.date === dt) || null;
+    const baseSnap = existingSnap || snaps[snaps.length - 1] || { values: {}, usdRate: 83, eurRate: 93 };
+    const kubAcc = findKubSavingsAccount(accs);
+    const vals = {};
+    for (const a of accs) {
+      const savedF = existingSnap && existingSnap.formulas && existingSnap.formulas[a.id];
+      const rawV = (baseSnap.values && baseSnap.values[a.id] !== undefined) ? String(baseSnap.values[a.id]) : '';
+      vals[a.id] = savedF || rawV;
+    }
+    snapState = {
+      enabled: !!existingSnap,
+      deleted: false,
+      existingId: existingSnap ? existingSnap.id : null,
+      num: existingSnap ? existingSnap.num : (snaps.reduce((m, x) => Math.max(m, x.num || 0), 0) + 1),
+      usdRate: baseSnap.usdRate != null ? String(baseSnap.usdRate) : '',
+      eurRate: baseSnap.eurRate != null ? String(baseSnap.eurRate) : '',
+      kubSign: kubAcc ? getKubAccountSign(kubAcc, snaps) : -1,
+      values: vals
+    };
+    if (existingSnap || normFocus === 'savings') openSnapSec = true;
   };
 
-  loadDay(activeDate);
+  loadDay(activeDate, opts);
 
-  openModal('📅 Единый ввод за дату (расходы и доходы)', `
+  openModal('📅 Единый ввод за дату — все операции дня', `
     <div class="day-nav">
       <button type="button" id="dePrevDay" class="btn btn-out btn-sm" title="Предыдущий день">◀</button>
       <input id="deDate" type="date" class="inp" value="${esc(activeDate)}">
@@ -3157,53 +3410,124 @@ function openDayEntryModal(initialDate) {
       <button type="button" id="deToday" class="btn btn-out btn-sm">Сегодня</button>
     </div>
 
-    <!-- EXPENSES SECTION -->
-    <div class="day-sec">
+    <div class="day-pills" id="dePills"></div>
+    <div id="deDupWarn" class="de-dup-warn hidden"></div>
+
+    <!-- SECTION 1: EXPENSES (EVERYDAY + MANDATORY + CAR) -->
+    <div class="day-sec" id="deSecExp">
       <div class="day-sec-head">
-        <div class="day-sec-title">💸 Расходы за день <span class="bdg" id="deExpBadge">0</span></div>
+        <div class="day-sec-title">💸 Расходы за день (Повседневные / Обязательные / Авто) <span class="bdg" id="deExpBadge">0</span></div>
         <button type="button" id="deAddExp" class="btn btn-pri btn-xs">＋ Расход</button>
       </div>
       <div id="deExpHost" class="be-list" style="margin-top:0"></div>
-      <div id="deExpAutoHost" class="day-auto-box hidden"></div>
+      <div id="deLegCarHost"></div>
     </div>
 
-    <!-- INCOMES SECTION -->
-    <div class="day-sec">
+    <!-- SECTION 2: MANUAL INCOMES & RETURNS -->
+    <div class="day-sec" id="deSecInc">
       <div class="day-sec-head">
         <div class="day-sec-title">💰 Доходы и возвраты за день <span class="bdg bdg-g" id="deIncBadge">0</span></div>
         <button type="button" id="deAddInc" class="btn btn-ok btn-xs">＋ Доход / возврат</button>
       </div>
       <div id="deIncHost" class="be-list" style="margin-top:0"></div>
       <div id="deIncAutoHost" class="day-auto-box hidden"></div>
-      <label class="chk" style="margin-top:8px;margin-bottom:0;font-size:12px">
-        <input type="checkbox" id="deSyncBudInc" ${syncBudgetInc?'checked':''}> Автоматически прибавлять доходы к «Общему доходу» в Бюджете
-      </label>
+    </div>
+
+    <!-- SECTION 3: FIRM PURCHASES (COLLAPSIBLE) -->
+    <div class="day-sec-coll" id="deSecFirm">
+      <div class="day-sec-coll-h" id="deFirmToggle">
+        <div class="day-sec-title">🏢 Покупки через фирму <span class="bdg" id="deFirmBadge">0</span> <span class="mut" style="font-size:11px;font-weight:500">(→ Доходы + Обязательные / Фирма)</span></div>
+        <div style="display:flex;gap:5px;align-items:center">
+          <button type="button" id="deAddFirm" class="btn btn-pri btn-xs">＋ Покупка фирмы</button>
+          <span class="mut" id="deFirmArrow" style="font-size:12px">▾</span>
+        </div>
+      </div>
+      <div class="day-sec-coll-b ${openFirmSec ? '' : 'hidden'}" id="deFirmBody">
+        <div id="deFirmHost" class="be-list" style="margin-top:0"></div>
+      </div>
+    </div>
+
+    <!-- SECTION 4: KUB SAFE (COLLAPSIBLE, WITH INLINE CAR TRIP CALCULATOR) -->
+    <div class="day-sec-coll" id="deSecKub">
+      <div class="day-sec-coll-h" id="deKubToggle">
+        <div class="day-sec-title">🔐 Сейф КУБ <span class="bdg" id="deKubBadge">0</span> <span class="mut" style="font-size:11px;font-weight:500">(ЗП, Прибыль, НДС, Поездки Авто)</span></div>
+        <div style="display:flex;gap:5px;align-items:center">
+          <button type="button" id="deAddKubAuto" class="btn btn-ok btn-xs">🚗 ＋ Поездка Авто</button>
+          <button type="button" id="deAddKub" class="btn btn-pri btn-xs">＋ Операция КУБ</button>
+          <span class="mut" id="deKubArrow" style="font-size:12px">▾</span>
+        </div>
+      </div>
+      <div class="day-sec-coll-b ${openKubSec ? '' : 'hidden'}" id="deKubBody">
+        <div id="deKubHost" class="be-list" style="margin-top:0"></div>
+      </div>
+    </div>
+
+    <!-- SECTION 5: SAVINGS SNAPSHOT (COLLAPSIBLE) -->
+    <div class="day-sec-coll" id="deSecSnap">
+      <div class="day-sec-coll-h" id="deSnapToggle">
+        <div class="day-sec-title">🏦 Снимок накоплений на дату <span class="bdg" id="deSnapBadge">нет</span></div>
+        <div style="display:flex;gap:5px;align-items:center">
+          <button type="button" id="deSnapInitBtn" class="btn btn-out btn-xs">＋ Снимок на дату</button>
+          <span class="mut" id="deSnapArrow" style="font-size:12px">▾</span>
+        </div>
+      </div>
+      <div class="day-sec-coll-b ${openSnapSec ? '' : 'hidden'}" id="deSnapBody">
+        <div id="deSnapHost"></div>
+      </div>
     </div>
 
     <!-- TOTALS BAR -->
-    <div class="day-sum-grid">
+    <div class="day-sum-grid-4">
       <div class="day-sum-cell">
-        <div class="day-sum-lbl">Расходы за день</div>
+        <div class="day-sum-lbl">Личные расходы</div>
         <div class="day-sum-val money neg" id="deTotExp">0,00 ₽</div>
       </div>
       <div class="day-sum-cell">
-        <div class="day-sum-lbl">Доходы / возвраты</div>
+        <div class="day-sum-lbl">Доходы / возвр. (с авто)</div>
         <div class="day-sum-val money pos" id="deTotInc">0,00 ₽</div>
       </div>
       <div class="day-sum-cell">
-        <div class="day-sum-lbl">Итог дня (сальдо)</div>
-        <div class="day-sum-val money" id="deTotNet">0,00 ₽</div>
+        <div class="day-sum-lbl">Через фирму</div>
+        <div class="day-sum-val money" style="color:var(--pri)" id="deTotFirm">0,00 ₽</div>
+      </div>
+      <div class="day-sum-cell">
+        <div class="day-sum-lbl">Сейф КУБ (сальдо)</div>
+        <div class="day-sum-val money" id="deTotKub">0,00 ₽</div>
       </div>
     </div>
 
     <div class="mfoot">
       <button type="button" id="deCancel" class="btn btn-out">Закрыть</button>
       <button type="button" id="deSaveNext" class="btn btn-out">💾 Сохранить и след. день ▶</button>
-      <button type="button" id="deSave" class="btn btn-pri">💾 Сохранить</button>
+      <button type="button" id="deSave" class="btn btn-pri">💾 Сохранить всё за день</button>
     </div>
   `, (close) => {
-    const updateTotalsUi = () => {
-      let expSum = 0, expCnt = 0, badExp = 0;
+    const evalKubTripRow = (row) => {
+      const kmRes = safeEvalMath(row.kmText);
+      const exRes = safeEvalMath(row.extraText || '0');
+      const rt = Number(row.rate) || 0;
+      const mult = row.roundTrip ? 2 : 1;
+      if (!kmRes.ok || !exRes.ok) return { ok: false, value: 0, formula: '' };
+      const val = round2(kmRes.value * mult * rt + exRes.value);
+      let fStr = `(${kmRes.expr || 0})`;
+      if (mult === 2) fStr += '*2';
+      fStr += `*${rt}`;
+      if (exRes.value) fStr += `+${exRes.value}`;
+      return { ok: true, value: val, formula: fStr };
+    };
+
+    const syncCollapsibles = () => {
+      $('deFirmBody').classList.toggle('hidden', !openFirmSec);
+      $('deFirmArrow').textContent = openFirmSec ? '▴' : '▾';
+      $('deKubBody').classList.toggle('hidden', !openKubSec);
+      $('deKubArrow').textContent = openKubSec ? '▴' : '▾';
+      $('deSnapBody').classList.toggle('hidden', !openSnapSec);
+      $('deSnapArrow').textContent = openSnapSec ? '▴' : '▾';
+    };
+
+    const updateTotalsAndDupGuard = () => {
+      let expSum = 0, expCnt = 0, badAny = false;
+      const expAmts = [];
       expRows.forEach((row, idx) => {
         const raw = String(row.amountText || '').trim();
         const hintEl = document.querySelector(`[data-de-ehint="${idx}"]`);
@@ -3211,83 +3535,252 @@ function openDayEntryModal(initialDate) {
         const r = safeEvalMath(raw);
         if (r.ok && r.value !== 0) {
           expSum = round2(expSum + r.value); expCnt++;
-          if (hintEl) hintEl.textContent = /[+\-*/()]/.test(raw.replace(/^=/, '')) ? ('= ' + fmtRub(r.value)) : '';
-        } else if (!r.ok) {
-          badExp++; if (hintEl) hintEl.textContent = 'Ошибка';
-        } else if (hintEl) hintEl.textContent = '';
+          expAmts.push(r.value);
+          if (hintEl) hintEl.textContent = extractFormula(raw) ? ('= ' + fmtRub(r.value)) : '';
+        } else if (!r.ok) { badAny = true; if (hintEl) hintEl.textContent = 'Ошибка'; }
+        else if (hintEl) hintEl.textContent = '';
       });
 
-      let incSum = 0, incCnt = 0, badInc = 0;
+      let manIncSum = 0, incCnt = 0;
+      const manIncAmts = [];
       incRows.forEach((row, idx) => {
         const raw = String(row.amountText || '').trim();
         const hintEl = document.querySelector(`[data-de-ihint="${idx}"]`);
         if (!raw) { if (hintEl) hintEl.textContent = ''; return; }
         const r = safeEvalMath(raw);
         if (r.ok && r.value !== 0) {
-          incSum = round2(incSum + r.value); incCnt++;
-          if (hintEl) hintEl.textContent = /[+\-*/()]/.test(raw.replace(/^=/, '')) ? ('= ' + fmtRub(r.value)) : '';
-        } else if (!r.ok) {
-          badInc++; if (hintEl) hintEl.textContent = 'Ошибка';
-        } else if (hintEl) hintEl.textContent = '';
+          manIncSum = round2(manIncSum + r.value); incCnt++;
+          manIncAmts.push(r.value);
+          if (hintEl) hintEl.textContent = extractFormula(raw) ? ('= ' + fmtRub(r.value)) : '';
+        } else if (!r.ok) { badAny = true; if (hintEl) hintEl.textContent = 'Ошибка'; }
+        else if (hintEl) hintEl.textContent = '';
       });
 
-      const net = round2(incSum - expSum);
+      let firmSum = 0, firmCnt = 0;
+      const firmAmts = [];
+      firmRows.forEach((row, idx) => {
+        const raw = String(row.amountText || '').trim();
+        const hintEl = document.querySelector(`[data-de-fhint="${idx}"]`);
+        if (!raw) { if (hintEl) hintEl.textContent = ''; return; }
+        const r = safeEvalMath(raw);
+        if (r.ok && r.value > 0) {
+          firmSum = round2(firmSum + r.value); firmCnt++;
+          firmAmts.push(r.value);
+          const k = classifyFirmBudgetKind({ agent: row.agent });
+          const kTag = k === 'fuel' ? ' • ⚡ Обяз.: Топливо' : (k === 'basement' ? ' • ⚡ Обяз.: Подвал' : '');
+          if (hintEl) hintEl.textContent = (extractFormula(raw) ? `= ${fmtRub(r.value)}` : '') + kTag;
+        } else if (!r.ok) { badAny = true; if (hintEl) hintEl.textContent = 'Ошибка'; }
+        else if (hintEl) hintEl.textContent = '';
+      });
+
+      let kubNet = 0, kubCnt = 0, kubAutoInc = 0;
+      const kubOutAmts = [];
+      const autoIncLines = [];
+      if (firmSum > 0) {
+        autoIncLines.push(`<div class="day-auto-row"><span><span class="auto-lock-bdg">🔒 авто из «Через фирму»</span> Покупки Стройрек (${firmCnt} шт.)</span><span class="money b pos">+${fmtRub(firmSum)}</span></div>`);
+      }
+      kubRows.forEach((row, idx) => {
+        let val = 0;
+        if (row.isAutoTrip) {
+          const tr = evalKubTripRow(row);
+          const th = document.querySelector(`[data-de-khint="${idx}"]`);
+          if (!tr.ok) { badAny = true; if (th) th.textContent = 'Ошибка формулы пробега'; return; }
+          val = tr.value;
+          row.amountText = tr.formula;
+          if (th) th.textContent = val > 0 ? `= ${fmtRub(val)} (${tr.formula}) • ⚡ в Возвраты Стройрек` : 'Введите километраж';
+        } else {
+          const raw = String(row.amountText || '').trim();
+          const kh = document.querySelector(`[data-de-khint="${idx}"]`);
+          if (!raw) { if (kh) kh.textContent = ''; return; }
+          const r = safeEvalMath(raw);
+          if (!r.ok) { badAny = true; if (kh) kh.textContent = 'Ошибка'; return; }
+          val = r.value;
+          const catTag = row.dir === 'expense'
+            ? (row.category === 'ЗП Усов' ? ' • 🔒 в Доходы → ЗП (КУБ)'
+              : row.category === 'Компенсация НДС' ? ' • 🔒 в Доходы → Компенс. НДС'
+              : row.category === 'Прибыль Усов' ? ' • ⚡ в Доходы → Прибыль'
+              : row.category === 'Авто / поездки' && row.linkBudget ? ' • ⚡ в Бюджет → Возвраты Стройрек' : '')
+            : '';
+          if (kh) kh.textContent = (extractFormula(raw) ? `= ${fmtRub(val)}` : '') + catTag;
+        }
+        if (val > 0) {
+          kubCnt++;
+          if (row.dir === 'income') kubNet = round2(kubNet + val);
+          else {
+            kubNet = round2(kubNet - val);
+            if (row.category === 'ЗП Усов' || row.category === 'Прибыль Усов' || row.category === 'Компенсация НДС' || (row.category === 'Авто / поездки' && row.linkBudget)) {
+              kubAutoInc = round2(kubAutoInc + val);
+              kubOutAmts.push(val);
+              autoIncLines.push(`<div class="day-auto-row"><span><span class="auto-lock-bdg is-grn">🔒 авто из «Сейф КУБ»</span> <b>${esc(row.category)}</b>${row.desc ? ' — ' + esc(row.desc) : ''}</span><span class="money b pos">+${fmtRub(val)}</span></div>`);
+            }
+          }
+        }
+      });
+
+      const autoHost = $('deIncAutoHost');
+      if (autoHost) {
+        if (autoIncLines.length) {
+          autoHost.classList.remove('hidden');
+          autoHost.innerHTML = autoIncLines.join('');
+        } else {
+          autoHost.classList.add('hidden');
+          autoHost.innerHTML = '';
+        }
+      }
+
+      // Duplicate detector across sections on the same date!
+      const dupMsgs = [];
+      for (const a of expAmts) {
+        if (firmAmts.some(b => Math.abs(a - b) < 0.01)) dupMsgs.push(`Одинаковая сумма ${fmtRub(a)} в «Расходах» и «Через фирму»`);
+      }
+      for (const a of manIncAmts) {
+        if (kubOutAmts.some(b => Math.abs(a - b) < 0.01)) dupMsgs.push(`Одинаковая сумма ${fmtRub(a)} в «Доходах» и «Сейф КУБ» (возможен дубль!)`);
+        if (firmAmts.some(b => Math.abs(a - b) < 0.01)) dupMsgs.push(`Одинаковая сумма ${fmtRub(a)} в «Доходах» и «Через фирму» (возможен дубль!)`);
+      }
+      const legCarAmts = legacyCarRows.map(c => safeEvalMath(c.amountText)).filter(r => r.ok && r.value > 0).map(r => r.value);
+      for (const a of legCarAmts) {
+        if (expAmts.some(b => Math.abs(a - b) < 0.01) || firmAmts.some(b => Math.abs(a - b) < 0.01)) {
+          dupMsgs.push(`Одинаковая сумма ${fmtRub(a)} в «Авто (архив)» и «Расходах / Фирме»`);
+        }
+      }
+      const uniqueDups = [...new Set(dupMsgs)];
+      if (uniqueDups.length) {
+        $('deDupWarn').classList.remove('hidden');
+        $('deDupWarn').innerHTML = '⚠️ Проверка дублей: ' + uniqueDups.map(esc).join(' • ');
+      } else {
+        $('deDupWarn').classList.add('hidden');
+        $('deDupWarn').innerHTML = '';
+      }
+
+      const totIncAll = round2(manIncSum + firmSum + kubAutoInc);
       $('deExpBadge').textContent = `${expCnt} поз.`;
-      $('deIncBadge').textContent = `${incCnt} поз.`;
+      $('deIncBadge').textContent = `${incCnt} ручн.`;
+      $('deFirmBadge').textContent = `${firmCnt} поз.`;
+      $('deKubBadge').textContent = `${kubCnt} оп.`;
+      $('deSnapBadge').textContent = snapState && snapState.enabled ? `#${snapState.num}` : 'нет';
+      $('deSnapInitBtn').textContent = snapState && snapState.enabled ? '✓ Снимок открыт' : '＋ Снимок на дату';
+
       $('deTotExp').textContent = expSum ? ('−' + fmtRub(expSum)) : '0,00 ₽';
-      $('deTotInc').textContent = incSum ? ('+' + fmtRub(incSum)) : '0,00 ₽';
-      const netEl = $('deTotNet');
-      netEl.textContent = (net > 0 ? '+' : '') + fmtRub(net);
-      netEl.className = 'day-sum-val money ' + (net >= 0 ? 'pos' : 'neg');
-      const hasErr = badExp || badInc;
-      $('deSave').textContent = hasErr ? '⚠️ Проверьте суммы' : '💾 Сохранить';
+      $('deTotInc').textContent = totIncAll ? ('+' + fmtRub(totIncAll)) : '0,00 ₽';
+      $('deTotFirm').textContent = fmtRub(firmSum);
+      const kubEl = $('deTotKub');
+      kubEl.textContent = (kubNet > 0 ? '+' : '') + fmtRub(kubNet);
+      kubEl.className = 'day-sum-val money ' + (kubNet >= 0 ? 'pos' : 'neg');
+      $('deSave').textContent = badAny ? '⚠️ Проверьте суммы' : '💾 Сохранить всё за день';
+
+      // Update top quick-jump pills
+      $('dePills').innerHTML = `
+        <button type="button" class="day-pill ${expCnt?'has-val':''}" data-de-jump="deSecExp">💸 Расходы (${expCnt})</button>
+        <button type="button" class="day-pill ${incCnt?'has-val':''}" data-de-jump="deSecInc">💰 Доходы (${incCnt})</button>
+        <button type="button" class="day-pill ${firmCnt?'has-val':''}" data-de-jump="deSecFirm">🏢 Фирма (${firmCnt})</button>
+        <button type="button" class="day-pill ${kubCnt?'has-val':''}" data-de-jump="deSecKub">🔐 КУБ (${kubCnt})</button>
+        <button type="button" class="day-pill ${snapState&&snapState.enabled?'has-val':''}" data-de-jump="deSecSnap">🏦 Снимок ${snapState&&snapState.enabled?'✓':''}</button>
+      `;
+      $('dePills').querySelectorAll('[data-de-jump]').forEach(btn => btn.onclick = () => {
+        const tid = btn.dataset.deJump;
+        if (tid === 'deSecFirm') { openFirmSec = true; syncCollapsibles(); }
+        if (tid === 'deSecKub') { openKubSec = true; syncCollapsibles(); }
+        if (tid === 'deSecSnap') { openSnapSec = true; syncCollapsibles(); }
+        const el = $(tid);
+        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
     };
 
     const renderExpRows = (focusIdx = -1) => {
       const host = $('deExpHost');
+      const mandPlans = getPlannedMandForDate(activeDate);
       host.innerHTML = expRows.map((row, idx) => {
-        const cats = baseCats.includes(row.category) ? baseCats : [row.category, ...baseCats];
+        const isMand = String(row.target || '').startsWith('mand:');
+        const catName = !isMand ? String(row.target || 'cat:Повседневные').replace(/^cat:/, '') : 'Повседневные';
+        const cats = baseCats.includes(catName) ? baseCats : [catName, ...baseCats];
         return `
-        <div class="be-row">
+        <div class="be-row" style="${isMand ? 'border-color:rgba(37,99,235,.45);background:var(--pris)' : ''}">
           <div class="be-row-top">
             <div class="be-num">#${idx + 1}</div>
             <input class="inp be-amt" data-de-eamt="${idx}" inputmode="decimal" value="${esc(row.amountText)}" placeholder="Сумма (450+120)">
             <select class="inp be-cat" data-de-ecat="${idx}">
-              ${cats.map(c => `<option value="${esc(c)}" ${row.category===c?'selected':''}>${esc(c)}</option>`).join('')}
+              ${mandPlans.length ? `<optgroup label="📌 Обязательные расходы (план месяца)">
+                ${mandPlans.map(mp => `<option value="mand:${esc(mp.id)}" ${row.target===('mand:'+mp.id)?'selected':''}>${mp.isPaid ? '✅' : '🔴'} Обяз.: ${esc(mp.name)} (${fmtNum(mp.planAmount)})</option>`).join('')}
+              </optgroup>` : ''}
+              <optgroup label="🛒 Повседневные траты">
+                ${cats.map(c => `<option value="cat:${esc(c)}" ${row.target===('cat:'+c)?'selected':''}>${esc(c)}</option>`).join('')}
+              </optgroup>
             </select>
-            <input class="inp be-desc" data-de-edesc="${idx}" value="${esc(row.desc)}" placeholder="Примечание (магазин, АЗС...)">
+            <input class="inp be-desc" data-de-edesc="${idx}" value="${esc(row.desc)}" placeholder="${isMand ? 'Примечание к обязательному платежу...' : 'Примечание (магазин, услуга...)'}">
             <button type="button" class="btn btn-xs btn-out be-rm" data-de-erm="${idx}" title="Удалить строку">✕</button>
           </div>
           <div class="be-row-bot">
             <div class="be-flags">
-              <label class="be-flag ${row.toFirm?'on':''}">
-                <input type="checkbox" data-de-efirm="${idx}" ${row.toFirm?'checked':''}> 🏢 Фирма (НДС ${vatRate}%)
-              </label>
+              ${isMand ? '<span class="bdg bdg-b">📌 Закроет плановую строку «Обязательные»</span>' : ''}
               <label class="be-flag ${row.toCar?'on':''}">
-                <input type="checkbox" data-de-ecar="${idx}" ${row.toCar?'checked':''}> 🚗 Авто
+                <input type="checkbox" data-de-ecar="${idx}" ${row.toCar?'checked':''}> 🚗 Учесть в «Авто (KIA)»
               </label>
             </div>
             <div class="chint" style="margin:0;min-height:0" data-de-ehint="${idx}"></div>
           </div>
+          ${row.toCar ? `
+            <div class="de-car-extra">
+              <input class="inp" data-de-ekm="${idx}" type="number" value="${esc(row.carKm)}" placeholder="Пробег, км (опц.)">
+              <input class="inp" data-de-evol="${idx}" type="number" step="0.01" value="${esc(row.carVol)}" placeholder="Объём топлива, л (опц.)">
+            </div>` : ''}
         </div>`;
       }).join('');
 
-      host.querySelectorAll('[data-de-eamt]').forEach(inp => inp.oninput = () => { expRows[Number(inp.dataset.deEamt)].amountText = inp.value; updateTotalsUi(); });
-      host.querySelectorAll('[data-de-ecat]').forEach(sel => sel.onchange = () => { expRows[Number(sel.dataset.deEcat)].category = sel.value; });
+      host.querySelectorAll('[data-de-eamt]').forEach(inp => inp.oninput = () => { expRows[Number(inp.dataset.deEamt)].amountText = inp.value; updateTotalsAndDupGuard(); });
+      host.querySelectorAll('[data-de-ecat]').forEach(sel => sel.onchange = () => {
+        const i = Number(sel.dataset.deEcat);
+        expRows[i].target = sel.value;
+        if (sel.value.startsWith('mand:') && !String(expRows[i].amountText || '').trim()) {
+          const mp = mandPlans.find(x => x.id === sel.value.slice(5));
+          if (mp && mp.planAmount > 0) expRows[i].amountText = String(mp.planAmount);
+        }
+        renderExpRows();
+      });
       host.querySelectorAll('[data-de-edesc]').forEach(inp => inp.oninput = () => { expRows[Number(inp.dataset.deEdesc)].desc = inp.value; });
-      host.querySelectorAll('[data-de-efirm]').forEach(chk => chk.onchange = () => {
-        const i = Number(chk.dataset.deEfirm); expRows[i].toFirm = chk.checked; chk.closest('.be-flag').classList.toggle('on', chk.checked);
-      });
       host.querySelectorAll('[data-de-ecar]').forEach(chk => chk.onchange = () => {
-        const i = Number(chk.dataset.deEcar); expRows[i].toCar = chk.checked; chk.closest('.be-flag').classList.toggle('on', chk.checked);
+        expRows[Number(chk.dataset.deEcar)].toCar = chk.checked;
+        renderExpRows();
       });
+      host.querySelectorAll('[data-de-ekm]').forEach(inp => inp.oninput = () => { expRows[Number(inp.dataset.deEkm)].carKm = inp.value; });
+      host.querySelectorAll('[data-de-evol]').forEach(inp => inp.oninput = () => { expRows[Number(inp.dataset.deEvol)].carVol = inp.value; });
       host.querySelectorAll('[data-de-erm]').forEach(btn => btn.onclick = () => {
         const i = Number(btn.dataset.deErm);
         if (expRows.length === 1) expRows[0] = makeEmptyExp();
         else expRows.splice(i, 1);
         renderExpRows();
       });
-      updateTotalsUi();
+
+      // Render legacy standalone Car entries on this date (if any exist)
+      const legHost = $('deLegCarHost');
+      if (legacyCarRows.length) {
+        legHost.innerHTML = `<div style="margin-top:8px;padding-top:8px;border-top:1px dashed var(--brd)">
+          <div class="mut" style="font-size:11.5px;margin-bottom:5px">🚗 Отдельные архивные записи «Авто (KIA)» за эту дату (без связи с Бюджетом/Фирмой):</div>
+          ${legacyCarRows.map((c, idx) => `
+            <div class="be-row" style="margin-bottom:6px">
+              <div class="be-row-top">
+                <div class="be-num">🚗</div>
+                <input class="inp be-amt" data-de-lcamt="${idx}" value="${esc(c.amountText)}" placeholder="Сумма">
+                <input class="inp be-cat" data-de-lcpurp="${idx}" value="${esc(c.purpose)}" placeholder="Назначение (ТО, мойка...)">
+                <input class="inp be-desc" data-de-lcnote="${idx}" value="${esc(c.note)}" placeholder="Примечание">
+                <button type="button" class="btn btn-xs btn-out be-rm" data-de-lcrm="${idx}" title="Удалить запись Авто">✕</button>
+              </div>
+              <div class="de-car-extra">
+                <input class="inp" data-de-lckm="${idx}" type="number" value="${esc(c.mileage)}" placeholder="Пробег, км">
+                <input class="inp" data-de-lcvol="${idx}" type="number" step="0.01" value="${esc(c.volume)}" placeholder="Объём, л">
+              </div>
+            </div>`).join('')}
+        </div>`;
+        legHost.querySelectorAll('[data-de-lcamt]').forEach(inp => inp.oninput = () => { legacyCarRows[Number(inp.dataset.deLcamt)].amountText = inp.value; updateTotalsAndDupGuard(); });
+        legHost.querySelectorAll('[data-de-lcpurp]').forEach(inp => inp.oninput = () => { legacyCarRows[Number(inp.dataset.deLcpurp)].purpose = inp.value; });
+        legHost.querySelectorAll('[data-de-lcnote]').forEach(inp => inp.oninput = () => { legacyCarRows[Number(inp.dataset.deLcnote)].note = inp.value; });
+        legHost.querySelectorAll('[data-de-lckm]').forEach(inp => inp.oninput = () => { legacyCarRows[Number(inp.dataset.deLckm)].mileage = inp.value; });
+        legHost.querySelectorAll('[data-de-lcvol]').forEach(inp => inp.oninput = () => { legacyCarRows[Number(inp.dataset.deLcvol)].volume = inp.value; });
+        legHost.querySelectorAll('[data-de-lcrm]').forEach(btn => btn.onclick = () => { legacyCarRows.splice(Number(btn.dataset.deLcrm), 1); renderExpRows(); });
+      } else {
+        legHost.innerHTML = '';
+      }
+
+      updateTotalsAndDupGuard();
       if (focusIdx >= 0) {
         const el = host.querySelector(`[data-de-eamt="${focusIdx}"]`);
         if (el) { el.focus(); el.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }
@@ -3298,8 +3791,8 @@ function openDayEntryModal(initialDate) {
       const host = $('deIncHost');
       const targets = getIncomeTargetsForDate(activeDate);
       if (!incRows.length) {
-        host.innerHTML = '<div class="mut" style="font-size:12px;padding:4px 2px">На эту дату доходов нет — нажмите «＋ Доход / возврат», чтобы добавить</div>';
-        updateTotalsUi();
+        host.innerHTML = '<div class="mut" style="font-size:12px;padding:3px 2px">Ручных доходов на эту дату нет (автодоходы из Фирмы и КУБ подтягиваются сами)</div>';
+        updateTotalsAndDupGuard();
         return;
       }
       host.innerHTML = incRows.map((row, idx) => `
@@ -3316,75 +3809,276 @@ function openDayEntryModal(initialDate) {
           <div class="chint" style="margin:3px 0 0 31px;min-height:0" data-de-ihint="${idx}"></div>
         </div>`).join('');
 
-      host.querySelectorAll('[data-de-iamt]').forEach(inp => inp.oninput = () => { incRows[Number(inp.dataset.deIamt)].amountText = inp.value; updateTotalsUi(); });
+      host.querySelectorAll('[data-de-iamt]').forEach(inp => inp.oninput = () => { incRows[Number(inp.dataset.deIamt)].amountText = inp.value; updateTotalsAndDupGuard(); });
       host.querySelectorAll('[data-de-itgt]').forEach(sel => sel.onchange = () => { incRows[Number(sel.dataset.deItgt)].target = sel.value; });
       host.querySelectorAll('[data-de-idesc]').forEach(inp => inp.oninput = () => { incRows[Number(inp.dataset.deIdesc)].desc = inp.value; });
-      host.querySelectorAll('[data-de-irm]').forEach(btn => btn.onclick = () => {
-        incRows.splice(Number(btn.dataset.deIrm), 1);
-        renderIncRows();
-      });
-      updateTotalsUi();
+      host.querySelectorAll('[data-de-irm]').forEach(btn => btn.onclick = () => { incRows.splice(Number(btn.dataset.deIrm), 1); renderIncRows(); });
+      updateTotalsAndDupGuard();
       if (focusIdx >= 0) {
         const el = host.querySelector(`[data-de-iamt="${focusIdx}"]`);
         if (el) { el.focus(); el.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }
       }
     };
 
-    const renderDayAutoParentRows = () => {
-      // 1. Read-only parent Firm expenses on activeDate
-      const expAutoEl = $('deExpAutoHost');
-      if (expAutoEl) {
-        const linkedFirmIds = new Set(expRows.map(r => r.firmId).filter(Boolean));
-        const firmOnDay = ((STATE.db.firmExpenses && STATE.db.firmExpenses.items) || [])
-          .filter(x => String(x.date || '') === activeDate && !linkedFirmIds.has(x.id));
-        if (firmOnDay.length) {
-          expAutoEl.classList.remove('hidden');
-          expAutoEl.innerHTML = firmOnDay.map(fi => `
-            <div class="day-auto-row" title="Автоматически из родительского раздела «Через фирму» — только чтение">
-              <span><span class="auto-lock-bdg">🔒 авто из «Через фирму»</span> <b style="margin-left:4px">${esc(fi.agent || 'Покупка')}</b> <span class="bdg">${esc(fi.type || 'счёт')}</span></span>
-              <span class="money b" style="color:var(--pri)">${fmtRub(fi.amount)}</span>
-            </div>`).join('');
-        } else {
-          expAutoEl.classList.add('hidden');
-          expAutoEl.innerHTML = '';
-        }
+    const renderFirmRows = (focusIdx = -1) => {
+      const host = $('deFirmHost');
+      if (!firmRows.length) {
+        host.innerHTML = '<div class="mut" style="font-size:12px;padding:3px 2px">Покупок через фирму за эту дату нет — нажмите «＋ Покупка фирмы»</div>';
+        updateTotalsAndDupGuard();
+        return;
       }
-      // 2. Read-only parent KUB Safe payouts to Usov on activeDate
-      const incAutoEl = $('deIncAutoHost');
-      if (incAutoEl) {
-        const kubOnDay = (STATE.db.kubSafe || []).filter(x =>
-          String(x.date || '') === activeDate && Number(x.expense) > 0 &&
-          (isKubZpUsovItem(x) || isKubProfitUsovItem(x) || isKubVatCompItem(x) || x.category === 'Авто / поездки')
-        );
-        if (kubOnDay.length) {
-          incAutoEl.classList.remove('hidden');
-          incAutoEl.innerHTML = kubOnDay.map(k => `
-            <div class="day-auto-row" title="Автоматически из родительского раздела «Сейф КУБ» — только чтение">
-              <span><span class="auto-lock-bdg is-grn">🔒 авто из «Сейф КУБ»</span> <b style="margin-left:4px">${esc(k.category || '')}</b>${k.desc ? ` — ${esc(k.desc)}` : ''}</span>
-              <span class="money b pos">+${fmtRub(k.expense)}</span>
-            </div>`).join('');
-        } else {
-          incAutoEl.classList.add('hidden');
-          incAutoEl.innerHTML = '';
-        }
+      host.innerHTML = firmRows.map((row, idx) => {
+        const allT = firmTypes.includes(row.type) ? firmTypes : [row.type, ...firmTypes];
+        return `
+        <div class="be-row">
+          <div class="de-firm-top">
+            <div class="be-num">#${idx + 1}</div>
+            <input class="inp be-amt" data-de-famt="${idx}" inputmode="decimal" value="${esc(row.amountText)}" placeholder="Сумма">
+            <input class="inp" data-de-fag="${idx}" value="${esc(row.agent)}" placeholder="Товар / агент (топливо, аренда подвала...)">
+            <select class="inp" data-de-ftype="${idx}">
+              ${allT.map(t => `<option value="${esc(t)}" ${row.type===t?'selected':''}>${esc(t)}</option>`).join('')}
+            </select>
+            <button type="button" class="btn btn-xs btn-out be-rm" data-de-frm="${idx}" title="Удалить">✕</button>
+          </div>
+          <div class="be-row-bot">
+            <div class="be-flags">
+              <label class="be-flag ${row.hasVat?'on':''}">
+                <input type="checkbox" data-de-fvat="${idx}" ${row.hasVat?'checked':''}> С НДС
+              </label>
+              ${row.hasVat ? `<input class="inp" data-de-frate="${idx}" type="number" step="1" value="${esc(row.vatRate)}" style="width:66px;padding:3px 6px;font-size:12px" title="Ставка НДС %">` : ''}
+              <label class="be-flag ${row.writtenOff?'on':''}">
+                <input type="checkbox" data-de-foff="${idx}" ${row.writtenOff?'checked':''}> Списан
+              </label>
+              <label class="be-flag ${row.toCar?'on':''}">
+                <input type="checkbox" data-de-fcar="${idx}" ${row.toCar?'checked':''}> 🚗 В «Авто (KIA)»
+              </label>
+            </div>
+            <div class="chint" style="margin:0;min-height:0" data-de-fhint="${idx}"></div>
+          </div>
+          ${row.toCar ? `
+            <div class="de-car-extra">
+              <input class="inp" data-de-fkm="${idx}" type="number" value="${esc(row.carKm)}" placeholder="Пробег, км (опц.)">
+              <input class="inp" data-de-fvol="${idx}" type="number" step="0.01" value="${esc(row.carVol)}" placeholder="Объём топлива, л (опц.)">
+            </div>` : ''}
+        </div>`;
+      }).join('');
+
+      host.querySelectorAll('[data-de-famt]').forEach(inp => inp.oninput = () => { firmRows[Number(inp.dataset.deFamt)].amountText = inp.value; updateTotalsAndDupGuard(); });
+      host.querySelectorAll('[data-de-fag]').forEach(inp => inp.oninput = () => { firmRows[Number(inp.dataset.deFag)].agent = inp.value; updateTotalsAndDupGuard(); });
+      host.querySelectorAll('[data-de-ftype]').forEach(sel => sel.onchange = () => { firmRows[Number(sel.dataset.deFtype)].type = sel.value; });
+      host.querySelectorAll('[data-de-fvat]').forEach(chk => chk.onchange = () => { firmRows[Number(chk.dataset.deFvat)].hasVat = chk.checked; renderFirmRows(); });
+      host.querySelectorAll('[data-de-frate]').forEach(inp => inp.oninput = () => { firmRows[Number(inp.dataset.deFrate)].vatRate = Number(inp.value) || 20; });
+      host.querySelectorAll('[data-de-foff]').forEach(chk => chk.onchange = () => { firmRows[Number(chk.dataset.deFoff)].writtenOff = chk.checked; chk.closest('.be-flag').classList.toggle('on', chk.checked); });
+      host.querySelectorAll('[data-de-fcar]').forEach(chk => chk.onchange = () => { firmRows[Number(chk.dataset.deFcar)].toCar = chk.checked; renderFirmRows(); });
+      host.querySelectorAll('[data-de-fkm]').forEach(inp => inp.oninput = () => { firmRows[Number(inp.dataset.deFkm)].carKm = inp.value; });
+      host.querySelectorAll('[data-de-fvol]').forEach(inp => inp.oninput = () => { firmRows[Number(inp.dataset.deFvol)].carVol = inp.value; });
+      host.querySelectorAll('[data-de-frm]').forEach(btn => btn.onclick = () => { firmRows.splice(Number(btn.dataset.deFrm), 1); renderFirmRows(); });
+      updateTotalsAndDupGuard();
+      if (focusIdx >= 0) {
+        const el = host.querySelector(`[data-de-famt="${focusIdx}"]`);
+        if (el) { el.focus(); el.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }
       }
+    };
+
+    const renderKubRows = (focusIdx = -1) => {
+      const host = $('deKubHost');
+      if (!kubRows.length) {
+        host.innerHTML = '<div class="mut" style="font-size:12px;padding:3px 2px">Операций по Сейфу КУБ за эту дату нет — нажмите «＋ Операция КУБ» или «🚗 ＋ Поездка Авто»</div>';
+        updateTotalsAndDupGuard();
+        return;
+      }
+      host.innerHTML = kubRows.map((row, idx) => {
+        if (row.isAutoTrip) {
+          return `
+          <div class="be-row" style="border-color:rgba(5,150,105,.45);background:var(--grns)">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px;flex-wrap:wrap">
+              <span class="b" style="font-size:12.5px">🚗 Компенсация поездки Авто (Сейф КУБ → Возвраты Стройрек)</span>
+              <button type="button" class="btn btn-xs btn-out be-rm" data-de-krm="${idx}" title="Удалить">✕</button>
+            </div>
+            ${autoRoutes.length ? `<div class="pgrid" style="margin-bottom:6px">${autoRoutes.map((rt, rIdx) => `<button type="button" class="pbtn" data-de-krt="${idx}:${rIdx}">${esc(rt.label)}</button>`).join('')}</div>` : ''}
+            <div class="frow">
+              <input class="inp be-amt" data-de-kkm="${idx}" value="${esc(row.kmText)}" placeholder="Пробег, км (напр. 20.3+7.1*2)">
+              <div style="display:flex;gap:6px">
+                <input class="inp" data-de-krate="${idx}" type="number" step="1" value="${esc(row.rate)}" placeholder="₽/км" style="width:48%" title="Тариф ₽/км">
+                <input class="inp" data-de-kext="${idx}" value="${esc(row.extraText)}" placeholder="Доплата ₽" style="width:52%" title="Доплата (ЗСД/парковка)">
+              </div>
+            </div>
+            <div class="be-row-bot" style="padding-left:0">
+              <div class="be-flags">
+                <label class="be-flag ${row.roundTrip?'on':''}"><input type="checkbox" data-de-krnd="${idx}" ${row.roundTrip?'checked':''}> ×2 туда-обратно</label>
+                <label class="be-flag ${row.linkBudget?'on':''}"><input type="checkbox" data-de-kbud="${idx}" ${row.linkBudget?'checked':''}> В «Возвраты Стройрек»</label>
+              </div>
+              <div class="chint" style="margin:0;min-height:0" data-de-khint="${idx}"></div>
+            </div>
+          </div>`;
+        }
+        const cats = KUB_CATS.includes(row.category) ? KUB_CATS : [row.category, ...KUB_CATS];
+        const showBudChk = row.dir === 'expense' && (row.category === 'Авто / поездки' || row.category === 'Расходы / прочее' || row.category === 'Командировка');
+        const showVatOffChk = !row.id && row.dir === 'expense' && row.category === 'Компенсация НДС';
+        return `
+        <div class="be-row">
+          <div class="de-kub-top">
+            <div class="be-num">#${idx + 1}</div>
+            <select class="inp" data-de-kdir="${idx}">
+              <option value="expense" ${row.dir==='expense'?'selected':''}>Списание</option>
+              <option value="income" ${row.dir==='income'?'selected':''}>Приход</option>
+            </select>
+            <input class="inp be-amt" data-de-kamt="${idx}" inputmode="decimal" value="${esc(row.amountText)}" placeholder="Сумма">
+            <select class="inp" data-de-kcat="${idx}">
+              ${cats.map(c => `<option value="${esc(c)}" ${row.category===c?'selected':''}>${esc(c)}</option>`).join('')}
+            </select>
+            <input class="inp" data-de-kdesc="${idx}" value="${esc(row.desc)}" placeholder="Назначение (ЗП Усов, проект...)">
+            <button type="button" class="btn btn-xs btn-out be-rm" data-de-krm="${idx}" title="Удалить">✕</button>
+          </div>
+          <div class="frow" style="margin-top:6px">
+            <input class="inp" data-de-kcp="${idx}" value="${esc(row.counterparty)}" placeholder="Контрагент / партнёр (Усов, Корсак...)">
+            <input class="inp" data-de-knote="${idx}" value="${esc(row.note)}" placeholder="Примечание">
+          </div>
+          <div class="be-row-bot" style="padding-left:0">
+            <div class="be-flags">
+              <label class="be-flag ${row.reconciled?'on':''}"><input type="checkbox" data-de-krec="${idx}" ${row.reconciled?'checked':''}> * взаимозачёт</label>
+              ${showBudChk ? `<label class="be-flag ${row.linkBudget?'on':''}"><input type="checkbox" data-de-kbud="${idx}" ${row.linkBudget?'checked':''}> В «Возвраты Стройрек»</label>` : ''}
+              ${showVatOffChk ? `<label class="be-flag ${row.settleFirmVat?'on':''}"><input type="checkbox" data-de-kvatoff="${idx}" ${row.settleFirmVat?'checked':''}> Списать откр. НДС в Фирме</label>` : ''}
+            </div>
+            <div class="chint" style="margin:0;min-height:0" data-de-khint="${idx}"></div>
+          </div>
+        </div>`;
+      }).join('');
+
+      host.querySelectorAll('[data-de-kdir]').forEach(sel => sel.onchange = () => { kubRows[Number(sel.dataset.deKdir)].dir = sel.value; renderKubRows(); });
+      host.querySelectorAll('[data-de-kamt]').forEach(inp => inp.oninput = () => { kubRows[Number(inp.dataset.deKamt)].amountText = inp.value; updateTotalsAndDupGuard(); });
+      host.querySelectorAll('[data-de-kcat]').forEach(sel => sel.onchange = () => {
+        const i = Number(sel.dataset.deKcat);
+        kubRows[i].category = sel.value;
+        if (sel.value === 'Авто / поездки') kubRows[i].linkBudget = true;
+        if (sel.value === 'Компенсация НДС' && !kubRows[i].id) kubRows[i].settleFirmVat = true;
+        renderKubRows();
+      });
+      host.querySelectorAll('[data-de-kdesc]').forEach(inp => inp.oninput = () => { kubRows[Number(inp.dataset.deKdesc)].desc = inp.value; updateTotalsAndDupGuard(); });
+      host.querySelectorAll('[data-de-kcp]').forEach(inp => inp.oninput = () => { kubRows[Number(inp.dataset.deKcp)].counterparty = inp.value; });
+      host.querySelectorAll('[data-de-knote]').forEach(inp => inp.oninput = () => { kubRows[Number(inp.dataset.deKnote)].note = inp.value; });
+      host.querySelectorAll('[data-de-krec]').forEach(chk => chk.onchange = () => { kubRows[Number(chk.dataset.deKrec)].reconciled = chk.checked; chk.closest('.be-flag').classList.toggle('on', chk.checked); });
+      host.querySelectorAll('[data-de-kbud]').forEach(chk => chk.onchange = () => { kubRows[Number(chk.dataset.deKbud)].linkBudget = chk.checked; chk.closest('.be-flag').classList.toggle('on', chk.checked); updateTotalsAndDupGuard(); });
+      host.querySelectorAll('[data-de-kvatoff]').forEach(chk => chk.onchange = () => { kubRows[Number(chk.dataset.deKvatoff)].settleFirmVat = chk.checked; chk.closest('.be-flag').classList.toggle('on', chk.checked); });
+      host.querySelectorAll('[data-de-kkm]').forEach(inp => inp.oninput = () => { kubRows[Number(inp.dataset.deKkm)].kmText = inp.value; updateTotalsAndDupGuard(); });
+      host.querySelectorAll('[data-de-krate]').forEach(inp => inp.oninput = () => { kubRows[Number(inp.dataset.deKrate)].rate = Number(inp.value) || 0; updateTotalsAndDupGuard(); });
+      host.querySelectorAll('[data-de-kext]').forEach(inp => inp.oninput = () => { kubRows[Number(inp.dataset.deKext)].extraText = inp.value; updateTotalsAndDupGuard(); });
+      host.querySelectorAll('[data-de-krnd]').forEach(chk => chk.onchange = () => { kubRows[Number(chk.dataset.deKrnd)].roundTrip = chk.checked; chk.closest('.be-flag').classList.toggle('on', chk.checked); updateTotalsAndDupGuard(); });
+      host.querySelectorAll('[data-de-krt]').forEach(btn => btn.onclick = () => {
+        const [ri, pi] = btn.dataset.deKrt.split(':').map(Number);
+        const rt = autoRoutes[pi];
+        if (rt && kubRows[ri]) { kubRows[ri].kmText = rt.expr; kubRows[ri].roundTrip = false; renderKubRows(); }
+      });
+      host.querySelectorAll('[data-de-krm]').forEach(btn => btn.onclick = () => { kubRows.splice(Number(btn.dataset.deKrm), 1); renderKubRows(); });
+      updateTotalsAndDupGuard();
+      if (focusIdx >= 0) {
+        const el = host.querySelector(`[data-de-kamt="${focusIdx}"], [data-de-kkm="${focusIdx}"]`);
+        if (el) { el.focus(); el.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }
+      }
+    };
+
+    const renderSnapBlock = () => {
+      const host = $('deSnapHost');
+      const accs = (STATE.db.savings && STATE.db.savings.accounts) || [];
+      const kubAcc = findKubSavingsAccount(accs);
+      if (!snapState || !snapState.enabled) {
+        host.innerHTML = `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:12px">
+          <span class="mut">На ${esc(activeDate)} снимка счетов нет. Нажмите кнопку, чтобы зафиксировать остатки на руках и по счетам.</span>
+          <button type="button" id="deSnapEnable" class="btn btn-pri btn-xs">＋ Создать снимок #${snapState ? snapState.num : 1}</button>
+        </div>`;
+        if ($('deSnapEnable')) $('deSnapEnable').onclick = () => { snapState.enabled = true; snapState.deleted = false; renderSnapBlock(); updateTotalsAndDupGuard(); };
+        updateTotalsAndDupGuard();
+        return;
+      }
+      const rawKubBal = getKubSafeBalance(null);
+      const kubAutoVal = round2(snapState.kubSign * rawKubBal);
+      host.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap">
+          <span class="b" style="font-size:12.5px">Снимок #${snapState.num} на ${esc(activeDate)}</span>
+          <div style="display:flex;gap:6px">
+            <button type="button" id="deSnapCbr" class="btn btn-out btn-xs">🌐 Курсы ЦБ РФ</button>
+            <button type="button" id="deSnapDel" class="btn btn-out btn-xs" style="color:var(--red)">🗑 ${snapState.existingId ? 'Удалить снимок' : 'Отменить'}</button>
+          </div>
+        </div>
+        <div class="frow" style="margin-bottom:8px">
+          <div class="fld" style="margin-bottom:0"><label>Курс USD (₽)</label><input id="deSnUsd" type="number" step="0.01" class="inp" value="${esc(snapState.usdRate)}"></div>
+          <div class="fld" style="margin-bottom:0"><label>Курс EUR (₽)</label><input id="deSnEur" type="number" step="0.01" class="inp" value="${esc(snapState.eurRate)}"></div>
+        </div>
+        <div class="g2">
+          ${accs.map(a => {
+            const isKub = kubAcc && kubAcc.id === a.id;
+            if (isKub) {
+              return `<div class="fld" style="margin-bottom:6px">
+                <div class="sn-kub-head">
+                  <label>${esc(a.name)} <span class="auto-lock-bdg">🔒 авто КУБ</span></label>
+                  <button type="button" id="deSnKubSign" class="btn btn-xs btn-out">знак: ${snapState.kubSign<0?'−':'+'}</button>
+                </div>
+                <input class="inp inp-locked" value="${esc(kubAutoVal)}" readonly>
+              </div>`;
+            }
+            return `<div class="fld" style="margin-bottom:6px">
+              <label>${esc(a.name)} (${esc(a.currency)})</label>
+              <input class="inp" data-de-snacc="${esc(a.id)}" value="${esc(snapState.values[a.id] || '')}" placeholder="0">
+            </div>`;
+          }).join('')}
+        </div>
+      `;
+      $('deSnUsd').oninput = (e) => { snapState.usdRate = e.target.value; };
+      $('deSnEur').oninput = (e) => { snapState.eurRate = e.target.value; };
+      host.querySelectorAll('[data-de-snacc]').forEach(inp => inp.oninput = () => { snapState.values[inp.dataset.deSnacc] = inp.value; });
+      if ($('deSnKubSign')) $('deSnKubSign').onclick = () => { snapState.kubSign = snapState.kubSign < 0 ? 1 : -1; renderSnapBlock(); };
+      $('deSnapDel').onclick = () => {
+        if (snapState.existingId && !confirm(`Удалить снимок #${snapState.num} от ${activeDate} при сохранении?`)) return;
+        snapState.enabled = false;
+        if (snapState.existingId) snapState.deleted = true;
+        renderSnapBlock();
+        updateTotalsAndDupGuard();
+      };
+      $('deSnapCbr').onclick = async () => {
+        if (navigator.onLine === false) { toast('Автономный режим — введите курсы вручную', 'warn'); return; }
+        try {
+          const r = await fetch('https://www.cbr-xml-daily.ru/daily_json.js');
+          const data = await r.json();
+          snapState.usdRate = Number(data.Valute.USD.Value).toFixed(2);
+          snapState.eurRate = Number(data.Valute.EUR.Value).toFixed(2);
+          renderSnapBlock();
+          toast('Курсы ЦБ РФ загружены');
+        } catch { toast('Не удалось загрузить ЦБ РФ', 'warn'); }
+      };
+      updateTotalsAndDupGuard();
+    };
+
+    const renderAllSections = () => {
+      syncCollapsibles();
+      renderExpRows();
+      renderIncRows();
+      renderFirmRows();
+      renderKubRows();
+      renderSnapBlock();
     };
 
     const switchDate = (newDt) => {
       if (!newDt) return;
       loadDay(newDt);
       $('deDate').value = activeDate;
-      renderExpRows();
-      renderIncRows();
-      renderDayAutoParentRows();
+      renderAllSections();
     };
 
     const saveCurrentDay = async () => {
       const dt = $('deDate').value || activeDate;
       if (!dt) { toast('Выберите дату', 'err'); return false; }
 
-      // 1. Validate expenses
-      const prepExp = [];
+      if (!STATE.db.firmExpenses) STATE.db.firmExpenses = { calculator: {}, items: [] };
+      if (!Array.isArray(STATE.db.firmExpenses.items)) STATE.db.firmExpenses.items = [];
+      if (!Array.isArray(STATE.db.carExpenses)) STATE.db.carExpenses = [];
+      if (!Array.isArray(STATE.db.kubSafe)) STATE.db.kubSafe = [];
+
+      const { yStr, mNum, bucket } = getBudgetExpensesBucket(dt);
+      const mandPlans = getPlannedMandForDate(dt);
+
+      // 1. Validate Personal Expenses & Mandatory Payments
+      const prepEveryday = [];
+      const prepMandPay = [];
       for (let i = 0; i < expRows.length; i++) {
         const row = expRows[i];
         const raw = String(row.amountText || '').trim();
@@ -3392,111 +4086,270 @@ function openDayEntryModal(initialDate) {
         if (!raw && !desc) continue;
         if (!raw) { toast(`Укажите сумму расхода в строке #${i + 1}`, 'err'); return false; }
         const r = safeEvalMath(raw);
-        if (!r.ok || r.value === 0) { toast(`Некорректная сумма расхода в строке #${i + 1}`, 'err'); return false; }
-        prepExp.push({
-          id: row.id || genId('exp'),
-          date: dt,
-          amount: r.value,
-          desc,
-          category: row.category || 'Повседневные',
-          formula: extractFormula(raw),
-          toFirm: !!row.toFirm,
-          toCar: !!row.toCar,
-          firmId: row.firmId || null,
-          carId: row.carId || null
-        });
+        if (!r.ok || r.value === 0) { toast(`Некорректная сумма расхода #${i + 1}`, 'err'); return false; }
+        const kmVal = String(row.carKm || '').trim() ? Number(row.carKm) : null;
+        const volVal = String(row.carVol || '').trim() ? Number(row.carVol) : null;
+        const baseObj = {
+          id: row.id || genId(String(row.target).startsWith('mand:') ? 'mpay' : 'exp'),
+          date: dt, amount: r.value, desc, formula: extractFormula(raw),
+          toCar: !!row.toCar, carId: row.carId || null,
+          _km: Number.isFinite(kmVal) ? kmVal : null,
+          _vol: Number.isFinite(volVal) ? volVal : null
+        };
+        if (String(row.target).startsWith('mand:')) {
+          const mId = row.target.slice(5);
+          const mp = mandPlans.find(x => x.id === mId);
+          prepMandPay.push({ ...baseObj, mandatoryId: mId, mandatoryName: mp ? mp.name : 'Обязательный платёж' });
+        } else {
+          prepEveryday.push({
+            ...baseObj,
+            category: String(row.target || 'cat:Повседневные').replace(/^cat:/, ''),
+            toFirm: !!row.legacyToFirm, firmId: row.legacyFirmId || null
+          });
+        }
       }
 
-      // 2. Validate incomes
+      // 2. Validate Manual Daily Incomes
       const prepInc = [];
       for (let i = 0; i < incRows.length; i++) {
         const row = incRows[i];
         const raw = String(row.amountText || '').trim();
         const desc = String(row.desc || '').trim();
         if (!raw && !desc) continue;
-        if (!raw) { toast(`Укажите сумму дохода в строке #${i + 1}`, 'err'); return false; }
+        if (!raw) { toast(`Укажите сумму дохода #${i + 1}`, 'err'); return false; }
         const r = safeEvalMath(raw);
-        if (!r.ok || r.value === 0) { toast(`Некорректная сумма дохода в строке #${i + 1}`, 'err'); return false; }
+        if (!r.ok || r.value === 0) { toast(`Некорректная сумма дохода #${i + 1}`, 'err'); return false; }
         prepInc.push({
-          id: row.id || genId('dinc'),
+          id: row.id || genId('dinc'), date: dt, amount: r.value,
+          target: row.target || 'inc:other', desc, formula: extractFormula(raw)
+        });
+      }
+
+      // 3. Validate Firm Purchases
+      const prepFirm = [];
+      for (let i = 0; i < firmRows.length; i++) {
+        const row = firmRows[i];
+        const raw = String(row.amountText || '').trim();
+        const ag = String(row.agent || '').trim();
+        if (!raw && !ag) continue;
+        const r = safeEvalMath(raw);
+        if (!r.ok || r.value <= 0) { toast(`Некорректная сумма в «Через фирму» #${i + 1}`, 'err'); return false; }
+        const kmVal = String(row.carKm || '').trim() ? Number(row.carKm) : null;
+        const volVal = String(row.carVol || '').trim() ? Number(row.carVol) : null;
+        prepFirm.push({
+          id: row.id || genId('frm'), date: dt, amount: r.value,
+          formula: extractFormula(raw), agent: ag,
+          hasVat: !!row.hasVat, vatRate: Number(row.vatRate) || defVatRate,
+          type: row.type || 'счёт', writtenOff: !!row.writtenOff,
+          toCar: !!row.toCar, carId: row.carId || null,
+          _km: Number.isFinite(kmVal) ? kmVal : null,
+          _vol: Number.isFinite(volVal) ? volVal : null
+        });
+      }
+
+      // 4. Validate KUB Safe operations
+      const prepKub = [];
+      let settleOpenFirmVat = false;
+      for (let i = 0; i < kubRows.length; i++) {
+        const row = kubRows[i];
+        let val = 0, formula = '';
+        if (row.isAutoTrip) {
+          if (!String(row.kmText || '').trim()) continue;
+          const tr = evalKubTripRow(row);
+          if (!tr.ok || tr.value <= 0) { toast(`Некорректный пробег в поездке КУБ #${i + 1}`, 'err'); return false; }
+          val = tr.value; formula = tr.formula;
+        } else {
+          const raw = String(row.amountText || '').trim();
+          const desc = String(row.desc || '').trim();
+          if (!raw && !desc) continue;
+          const r = safeEvalMath(raw);
+          if (!r.ok || r.value <= 0) { toast(`Некорректная сумма в «Сейф КУБ» #${i + 1}`, 'err'); return false; }
+          val = r.value; formula = extractFormula(raw);
+        }
+        const isExp = row.dir === 'expense';
+        const isProfit = isExp && row.category === 'Прибыль Усов';
+        const isBudCat = isExp && (row.category === 'Авто / поездки' || row.category === 'Расходы / прочее' || row.category === 'Командировка');
+        const linkBud = isBudCat && !!row.linkBudget;
+        if (!row.id && isExp && row.category === 'Компенсация НДС' && row.settleFirmVat) settleOpenFirmVat = true;
+        const kObj = {
+          id: row.id || genId('kub'),
           date: dt,
-          amount: r.value,
-          target: row.target || 'inc:other',
-          desc,
+          income: isExp ? 0 : val,
+          expense: isExp ? val : 0,
+          desc: String(row.desc || '').trim() || (row.isAutoTrip ? 'Авто' : ''),
+          category: row.category || 'Расходы / прочее',
+          counterparty: String(row.counterparty || '').trim(),
+          formula,
+          note: String(row.note || '').trim(),
+          reconciled: !!row.reconciled,
+          linkedIncomeCol: isProfit ? 'firm_profit' : null,
+          linkedBudgetReturn: linkBud
+        };
+        if (isProfit) { kObj.linkedIncomeAmt = val; kObj.linkedIncomeDate = dt; }
+        if (linkBud) { kObj.linkedBudgetAmt = val; kObj.linkedBudgetDate = dt; }
+        prepKub.push(kObj);
+      }
+
+      // 5. Validate Legacy Standalone Car rows
+      const prepLegCar = [];
+      for (let i = 0; i < legacyCarRows.length; i++) {
+        const c = legacyCarRows[i];
+        const raw = String(c.amountText || '').trim();
+        if (!raw && !String(c.purpose || '').trim()) continue;
+        const r = safeEvalMath(raw);
+        if (!r.ok || r.value < 0) { toast(`Некорректная сумма в записи Авто #${i + 1}`, 'err'); return false; }
+        const kmVal = String(c.mileage || '').trim() ? Number(c.mileage) : null;
+        const volVal = String(c.volume || '').trim() ? Number(c.volume) : null;
+        prepLegCar.push({
+          id: c.id || genId('car'), date: dt, amount: r.value,
+          purpose: String(c.purpose || '').trim() || 'Авто',
+          volume: Number.isFinite(volVal) ? volVal : null,
+          note: String(c.note || '').trim(),
+          mileage: Number.isFinite(kmVal) ? kmVal : null,
           formula: extractFormula(raw)
         });
       }
 
-      // 3. Sync linked Firm & Car records
-      if (!STATE.db.firmExpenses) STATE.db.firmExpenses = { calculator: {}, items: [] };
-      if (!Array.isArray(STATE.db.firmExpenses.items)) STATE.db.firmExpenses.items = [];
-      if (!Array.isArray(STATE.db.carExpenses)) STATE.db.carExpenses = [];
-      const keptFirmIds = new Set();
-      const keptCarIds = new Set();
-
-      for (const p of prepExp) {
-        if (p.toFirm) {
-          let fItem = p.firmId ? STATE.db.firmExpenses.items.find(x => x.id === p.firmId) : null;
-          if (fItem) { fItem.date = dt; fItem.amount = p.amount; fItem.agent = p.desc || p.category; fItem.formula = p.formula; }
-          else {
-            p.firmId = genId('frm');
-            STATE.db.firmExpenses.items.unshift({
-              id: p.firmId, date: dt, amount: p.amount, agent: p.desc || p.category,
-              hasVat: true, vatRate, type: 'счёт', writtenOff: false, formula: p.formula
-            });
-          }
-          keptFirmIds.add(p.firmId);
-        } else if (p.firmId) {
-          // Keep existing record in «Через фирму» safe (unlink only)
-          p.firmId = null;
+      // 6. Validate Savings Snapshot (if enabled)
+      let prepSnap = null;
+      if (snapState && snapState.enabled) {
+        const accs = (STATE.db.savings && STATE.db.savings.accounts) || [];
+        const kubAcc = findKubSavingsAccount(accs);
+        const vals = {}, formulas = {};
+        for (const a of accs) {
+          if (kubAcc && kubAcc.id === a.id) continue;
+          const raw = String((snapState.values && snapState.values[a.id]) || '').trim();
+          if (!raw) continue;
+          const r = safeEvalMath(raw);
+          if (!r.ok) { toast(`Ошибка формулы в счёте «${a.name}»`, 'err'); return false; }
+          vals[a.id] = r.value;
+          const fExpr = extractFormula(raw);
+          if (fExpr) formulas[a.id] = fExpr;
         }
+        prepSnap = {
+          id: snapState.existingId || genId('snp'),
+          num: snapState.num,
+          date: dt,
+          usdRate: String(snapState.usdRate || '').trim() ? Number(snapState.usdRate) : null,
+          eurRate: String(snapState.eurRate || '').trim() ? Number(snapState.eurRate) : null,
+          values: vals,
+          formulas,
+          kubManual: false
+        };
+      }
+
+      // === COMMIT ALL CHANGES ATOMICALLY ===
+
+      // A. Sync Car entries linked to Expenses, Mandatory Payments & Firm Purchases
+      const keptCarIds = new Set(prepLegCar.map(c => c.id));
+      const syncCarLink = (p, purposeFallback, noteText) => {
         if (p.toCar) {
           let cItem = p.carId ? STATE.db.carExpenses.find(x => x.id === p.carId) : null;
-          if (cItem) { cItem.date = dt; cItem.amount = p.amount; cItem.purpose = p.desc || p.category; cItem.formula = p.formula; }
-          else {
+          if (cItem) {
+            cItem.date = dt; cItem.amount = p.amount;
+            cItem.purpose = p.desc || p.agent || purposeFallback;
+            cItem.formula = p.formula;
+            cItem.mileage = p._km; cItem.volume = p._vol;
+          } else {
             p.carId = genId('car');
             STATE.db.carExpenses.unshift({
-              id: p.carId, date: dt, amount: p.amount, purpose: p.desc || p.category,
-              volume: null, note: '', mileage: null, formula: p.formula
+              id: p.carId, date: dt, amount: p.amount,
+              purpose: p.desc || p.agent || purposeFallback,
+              volume: p._vol, note: noteText, mileage: p._km, formula: p.formula
             });
           }
           keptCarIds.add(p.carId);
-        } else if (p.carId) {
-          STATE.db.carExpenses = STATE.db.carExpenses.filter(x => x.id !== p.carId);
+        } else {
           p.carId = null;
         }
+        delete p._km; delete p._vol;
+      };
+
+      for (const p of prepEveryday) syncCarLink(p, p.category || 'Авто', '');
+      for (const p of prepMandPay) syncCarLink(p, p.mandatoryName || 'Авто', 'Обязательный расход');
+      for (const p of prepFirm) syncCarLink(p, p.agent || 'топливо', 'Через фирму');
+
+      // Remove old Car records on dt that were unlinked or deleted, update legacy Car rows
+      STATE.db.carExpenses = STATE.db.carExpenses.filter(c => c.date !== dt || keptCarIds.has(c.id));
+      for (const lc of prepLegCar) {
+        const ex = STATE.db.carExpenses.find(x => x.id === lc.id);
+        if (ex) Object.assign(ex, lc);
+        else STATE.db.carExpenses.unshift(lc);
       }
 
-      // 4. Replace budget expenses for dt (clean up removed Firm/Car links)
-      const { yStr, mNum, bucket } = getBudgetExpensesBucket(dt);
-      const oldExpForDay = (bucket.expenses || []).filter(x => x.date === dt);
-      for (const old of oldExpForDay) {
-        // Never cascade-delete from «Через фирму» when removing a Budget expense
-        if (old.carId && !keptCarIds.has(old.carId)) {
-          STATE.db.carExpenses = STATE.db.carExpenses.filter(x => x.id !== old.carId);
-        }
-      }
+      // B. Commit Budget Everyday Expenses & Mandatory Payments for dt
       bucket.expenses = (bucket.expenses || []).filter(x => x.date !== dt);
-      bucket.expenses.push(...prepExp);
+      bucket.expenses.push(...prepEveryday);
+      bucket.mandatoryPayments = (bucket.mandatoryPayments || []).filter(x => x.date !== dt);
+      bucket.mandatoryPayments.push(...prepMandPay);
 
-      // 5. Apply exact delta for daily incomes into Incomes & Budget (never overwrites manual edits!)
-      const oldIncForDay = (STATE.db.dailyIncomes || []).filter(x => x.date === dt);
+      // C. Commit Firm Purchases for dt
+      const otherFirm = STATE.db.firmExpenses.items.filter(x => x.date !== dt);
+      const cleanFirm = prepFirm.map(({ toCar, ...rest }) => rest);
+      STATE.db.firmExpenses.items = [...cleanFirm, ...otherFirm];
+      if (settleOpenFirmVat) {
+        STATE.db.firmExpenses.items.forEach(fi => { if (!fi.writtenOff) fi.writtenOff = true; });
+      }
+
+      // D. Commit KUB Safe for dt (with exact deltas for Прибыль Усов & Возвраты Стройрек)
+      const oldKubDay = STATE.db.kubSafe.filter(x => x.date === dt);
+      const oldProf = round2(oldKubDay.reduce((a, x) => {
+        const l = getKubIncomeLink(x);
+        return a + (l && l.col === 'firm_profit' ? l.amount : 0);
+      }, 0));
+      const newProf = round2(prepKub.reduce((a, x) => a + (x.linkedIncomeCol === 'firm_profit' ? x.expense : 0), 0));
+      const profDelta = round2(newProf - oldProf);
+      if (profDelta > 0) addToIncomeCell(dt, 'firm_profit', profDelta);
+      else if (profDelta < 0) removeFromIncomeCell(dt, 'firm_profit', Math.abs(profDelta));
+
+      const oldBudRet = round2(oldKubDay.reduce((a, x) => {
+        const l = getKubBudgetLink(x);
+        return a + (l ? l.amount : 0);
+      }, 0));
+      const newBudRet = round2(prepKub.reduce((a, x) => a + (x.linkedBudgetReturn ? x.expense : 0), 0));
+      const budRetDelta = round2(newBudRet - oldBudRet);
+      if (budRetDelta > 0) addToBudgetFirmReturn(dt, budRetDelta);
+      else if (budRetDelta < 0) removeFromBudgetFirmReturn(dt, Math.abs(budRetDelta));
+
+      const otherKub = STATE.db.kubSafe.filter(x => x.date !== dt);
+      STATE.db.kubSafe = [...prepKub, ...otherKub];
+
+      // E. Commit Manual Daily Incomes for dt (exact delta)
+      const oldIncDay = (STATE.db.dailyIncomes || []).filter(x => x.date === dt);
       const oldSums = {}, newSums = {};
-      oldIncForDay.forEach(x => { oldSums[x.target] = round2((oldSums[x.target] || 0) + (Number(x.amount) || 0)); });
+      oldIncDay.forEach(x => { oldSums[x.target] = round2((oldSums[x.target] || 0) + (Number(x.amount) || 0)); });
       prepInc.forEach(x => { newSums[x.target] = round2((newSums[x.target] || 0) + (Number(x.amount) || 0)); });
-      const allTargets = new Set([...Object.keys(oldSums), ...Object.keys(newSums)]);
-      for (const tgt of allTargets) {
+      for (const tgt of new Set([...Object.keys(oldSums), ...Object.keys(newSums)])) {
         const delta = round2((newSums[tgt] || 0) - (oldSums[tgt] || 0));
         if (delta !== 0) {
           const newForTgt = prepInc.filter(x => x.target === tgt);
           const addExpr = (!oldSums[tgt] && newForTgt.length)
             ? newForTgt.map(x => x.formula || String(x.amount)).join('+')
             : '';
-          applyDailyIncomeDelta(dt, tgt, delta, syncBudgetInc, addExpr);
+          applyDailyIncomeDelta(dt, tgt, delta, true, addExpr);
         }
       }
       STATE.db.dailyIncomes = (STATE.db.dailyIncomes || []).filter(x => x.date !== dt);
       STATE.db.dailyIncomes.push(...prepInc);
+
+      // F. Commit Savings Snapshot (if enabled or deleted)
+      if (snapState) {
+        const accs = (STATE.db.savings && STATE.db.savings.accounts) || [];
+        const kubAcc = findKubSavingsAccount(accs);
+        if (kubAcc && snapState.enabled) {
+          kubAcc.kubSign = snapState.kubSign;
+          if (kubAcc.linkSource === undefined) kubAcc.linkSource = 'kubSafe';
+        }
+        if (prepSnap) {
+          const snaps = STATE.db.savings.snapshots || [];
+          const ex = snaps.find(s => s.id === prepSnap.id);
+          if (ex) Object.assign(ex, prepSnap);
+          else snaps.push(prepSnap);
+          STATE.db.savings.snapshots = snaps;
+        } else if (snapState.deleted && snapState.existingId) {
+          STATE.db.savings.snapshots = (STATE.db.savings.snapshots || []).filter(s => s.id !== snapState.existingId);
+        }
+      }
 
       STATE.budgetYear = yStr;
       STATE.budgetMonth = mNum;
@@ -3504,9 +4357,7 @@ function openDayEntryModal(initialDate) {
 
       await saveVault();
       renderActiveTab();
-      const eTot = round2(prepExp.reduce((a, x) => a + x.amount, 0));
-      const iTot = round2(prepInc.reduce((a, x) => a + x.amount, 0));
-      toast(`Сохранено за ${dt}: расход ${fmtRub(eTot)}, доход ${fmtRub(iTot)}`);
+      toast(`Сохранено за ${dt}`);
       return true;
     };
 
@@ -3514,21 +4365,37 @@ function openDayEntryModal(initialDate) {
     $('deNextDay').onclick = () => switchDate(shiftIsoDate(activeDate, 1));
     $('deToday').onclick = () => switchDate(todayIso());
     $('deDate').onchange = () => switchDate($('deDate').value);
+
     $('deAddExp').onclick = () => { expRows.push(makeEmptyExp()); renderExpRows(expRows.length - 1); };
     $('deAddInc').onclick = () => { incRows.push(makeEmptyInc()); renderIncRows(incRows.length - 1); };
-    $('deSyncBudInc').onchange = (e) => {
-      syncBudgetInc = e.target.checked;
-      localStorage.setItem('fv_day_sync_bud', syncBudgetInc ? '1' : '0');
-    };
+
+    $('deFirmToggle').onclick = (e) => { if (e.target.closest('button')) return; openFirmSec = !openFirmSec; syncCollapsibles(); };
+    $('deAddFirm').onclick = (e) => { e.stopPropagation(); openFirmSec = true; syncCollapsibles(); firmRows.push(makeEmptyFirm()); renderFirmRows(firmRows.length - 1); };
+
+    $('deKubToggle').onclick = (e) => { if (e.target.closest('button')) return; openKubSec = !openKubSec; syncCollapsibles(); };
+    $('deAddKub').onclick = (e) => { e.stopPropagation(); openKubSec = true; syncCollapsibles(); kubRows.push(makeEmptyKub(false)); renderKubRows(kubRows.length - 1); };
+    $('deAddKubAuto').onclick = (e) => { e.stopPropagation(); openKubSec = true; syncCollapsibles(); kubRows.push(makeEmptyKub(true)); renderKubRows(kubRows.length - 1); };
+
+    $('deSnapToggle').onclick = (e) => { if (e.target.closest('button')) return; openSnapSec = !openSnapSec; syncCollapsibles(); };
+    $('deSnapInitBtn').onclick = (e) => { e.stopPropagation(); openSnapSec = true; snapState.enabled = true; snapState.deleted = false; syncCollapsibles(); renderSnapBlock(); };
+
     $('deCancel').onclick = close;
     $('deSave').onclick = async () => { if (await saveCurrentDay()) close(); };
-    $('deSaveNext').onclick = async () => {
-      if (await saveCurrentDay()) switchDate(shiftIsoDate(activeDate, 1));
-    };
+    $('deSaveNext').onclick = async () => { if (await saveCurrentDay()) switchDate(shiftIsoDate(activeDate, 1)); };
 
-    renderExpRows();
-    renderIncRows();
-    renderDayAutoParentRows();
+    renderAllSections();
+
+    // Auto-scroll to focused section if opened from a specific tab
+    setTimeout(() => {
+      if (normFocus === 'firm' && $('deSecFirm')) $('deSecFirm').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      else if (normFocus === 'kub' && $('deSecKub')) $('deSecKub').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      else if (normFocus === 'savings' && $('deSecSnap')) $('deSecSnap').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      else if (normFocus === 'incomes' && $('deSecInc')) $('deSecInc').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      else if (opts.preselectMandatoryId) {
+        const el = $('deExpHost').querySelector(`[data-de-eamt="${expRows.length - 1}"]`);
+        if (el) el.focus();
+      }
+    }, 60);
   }, { wide: true });
 }
 
@@ -4197,52 +5064,43 @@ function renderIncomes() {
     const mNum = Number(sp.dataset.im);
     const key = sp.dataset.ik;
     const col = cols.find(c => c.key === key);
-    const sm = getIncomeColSourceMeta(col);
     const mRow = yObj.months.find(x => x.month === mNum);
+    const prefDate = `${STATE.incomeYear}-${String(mNum).padStart(2, '0')}-01`;
+    const today = todayIso();
+    const defaultOpenDate = today.startsWith(prefDate.slice(0, 7)) ? today : prefDate;
 
     if (key === 'vat_comp') {
       const vInfo = vatInfoByMonth[mNum];
-      openModal(`${MONTHS_RU[mNum-1]} ${STATE.incomeYear} — Компенсация НДС (только чтение)`, `
+      openModal(`${MONTHS_RU[mNum-1]} ${STATE.incomeYear} — Компенсация НДС (просмотр)`, `
         <div class="lstat" style="margin-top:0;margin-bottom:10px;background:var(--ambs);color:var(--txt);border-color:rgba(217,119,6,.4)">
-          <span class="auto-lock-bdg is-amb">🔒 авто из «Сейф КУБ»</span>
-          <div style="margin-top:5px">Значение <b>недоступно для ручного редактирования</b> здесь — оно автоматически рассчитывается из операций «Компенсация НДС» в родительском разделе «Сейф КУБ».</div>
+          <span class="auto-lock-bdg is-amb">🔒 только просмотр • авто из «Сейф КУБ»</span>
+          <div style="margin-top:5px">Все доходы вводятся и редактируются только через единое окно <b>«📅 Ввод за дату»</b> (блок «Сейф КУБ»).</div>
         </div>
         ${vInfo.kubItems.length ? `
           <div style="margin-bottom:10px;padding:8px 10px;border-radius:8px;background:var(--alt);border:1px solid var(--brd);font-size:12.5px">
-            <div class="b" style="margin-bottom:5px">🔐 Источник — «Сейф КУБ» (${vInfo.kubItems.length} оп. на <span class="money" style="color:var(--amb)">${fmtRub(vInfo.kubSum)}</span>):</div>
-            ${vInfo.kubItems.map(k => `<div style="display:flex;justify-content:space-between;gap:8px;padding:2px 0"><span>${esc(k.date)} — ${esc(k.desc || k.category)}</span><span class="money b">${fmtRub(k.expense)}</span></div>`).join('')}
-          </div>` : '<div class="mut" style="font-size:12.5px;margin-bottom:10px">За этот месяц в «Сейф КУБ» списаний «Компенсация НДС» нет.</div>'}
+            <div class="b" style="margin-bottom:5px">🔐 Операции в «Сейф КУБ» (${vInfo.kubItems.length} оп. на <span class="money" style="color:var(--amb)">${fmtRub(vInfo.kubSum)}</span>):</div>
+            ${vInfo.kubItems.map(k => `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:3px 0;border-top:1px dashed var(--brd)"><span>${esc(k.date)} — ${esc(k.desc || k.category)}</span><span><span class="money b">${fmtRub(k.expense)}</span> <button type="button" class="btn btn-xs btn-out" data-iv-day="${esc(k.date)}" data-iv-sec="kub" style="margin-left:4px">📅</button></span></div>`).join('')}
+          </div>` : '<div class="mut" style="font-size:12.5px;margin-bottom:10px">За этот месяц списаний «Компенсация НДС» нет.</div>'}
         <div class="mfoot">
-          ${mRow.vatManual ? `<button type="button" id="icResetVatAuto" class="btn btn-out">🔄 Сбросить старый ручной ввод</button>` : ''}
-          <button type="button" id="icGoKubVat" class="btn btn-pri">↗ Открыть «Сейф КУБ»</button>
+          <button type="button" id="icOpenDay" class="btn btn-pri">📅 Ввод за дату</button>
+          <button type="button" id="icGoKubVat" class="btn btn-out">↗ Сейф КУБ</button>
           <button type="button" id="icVatClose" class="btn btn-out">Закрыть</button>
         </div>
       `, (close) => {
         $('icVatClose').onclick = close;
-        $('icGoKubVat').onclick = () => {
-          close();
-          STATE.kubYear = STATE.incomeYear;
-          STATE.kubMonth = String(mNum);
-          STATE.kubCat = 'Компенсация НДС';
-          switchTab('kub');
-        };
-        if ($('icResetVatAuto')) $('icResetVatAuto').onclick = async () => {
-          delete mRow.vatManual;
-          if (!mRow.values) mRow.values = {};
-          mRow.values.vat_comp = 0;
-          if (mRow.formulas) delete mRow.formulas.vat_comp;
-          await saveVault(); close(); renderIncomes(); toast('Включён чистый авторасчёт НДС из Сейфа КУБ');
-        };
+        $('icOpenDay').onclick = () => { close(); openDayEntryModal(defaultOpenDate, 'kub'); };
+        $('icGoKubVat').onclick = () => { close(); STATE.kubYear = STATE.incomeYear; STATE.kubMonth = String(mNum); STATE.kubCat = 'Компенсация НДС'; switchTab('kub'); };
+        document.querySelectorAll('[data-iv-day]').forEach(b => b.onclick = () => { close(); openDayEntryModal(b.dataset.ivDay, b.dataset.ivSec || 'kub'); });
       });
       return;
     }
 
     if (key === 'firm_buy') {
       const fbInfo = firmBuyInfoByMonth[mNum];
-      openModal(`${MONTHS_RU[mNum-1]} ${STATE.incomeYear} — Покупки Стройрек (авто)`, `
+      openModal(`${MONTHS_RU[mNum-1]} ${STATE.incomeYear} — Покупки Стройрек (просмотр)`, `
         <div class="lstat" style="margin-top:0;margin-bottom:10px;background:var(--pris);color:var(--txt);border-color:rgba(37,99,235,.4)">
-          <span class="auto-lock-bdg">🔒 авто из «Через фирму»</span>
-          <div style="margin-top:5px">Столбец формируется <b>полностью автоматически</b> из всех записей раздела «🏢 Через фирму» за этот месяц (включая топливо, аренду подвала и прочие покупки). Если какой-то позиции нет — добавьте её в «Через фирму».</div>
+          <span class="auto-lock-bdg">🔒 только просмотр • авто из «Через фирму»</span>
+          <div style="margin-top:5px">Покупки через фирму вводятся и редактируются только через единое окно <b>«📅 Ввод за дату»</b> (блок «Через фирму»).</div>
         </div>
         <div style="margin-bottom:10px;padding:9px 11px;border-radius:9px;background:var(--alt);border:1px solid var(--brd);font-size:12.5px">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px;flex-wrap:wrap">
@@ -4250,185 +5108,107 @@ function renderIncomes() {
             <span class="b money" style="color:var(--pri);font-size:14px">${fmtRub(fbInfo.value)}</span>
           </div>
           ${fbInfo.items.length
-            ? fbInfo.items.map(fi => `<div style="display:flex;justify-content:space-between;gap:8px;padding:3px 0;border-top:1px dashed var(--brd)"><span>${esc(fi.date)} — <b>${esc(fi.agent || fi.type)}</b> <span class="bdg" style="font-size:10px">${esc(fi.type || 'счёт')}</span>${fi.formula ? ` <span class="mut" style="font-size:11px">(=${esc(fi.formula)})</span>` : ''}</span><span class="money b">${fmtRub(fi.amount)}</span></div>`).join('')
+            ? fbInfo.items.map(fi => `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:3px 0;border-top:1px dashed var(--brd)"><span>${esc(fi.date)} — <b>${esc(fi.agent || fi.type)}</b> <span class="bdg" style="font-size:10px">${esc(fi.type || 'счёт')}</span></span><span><span class="money b">${fmtRub(fi.amount)}</span> <button type="button" class="btn btn-xs btn-out" data-iv-day="${esc(fi.date)}" data-iv-sec="firm" style="margin-left:4px">📅</button></span></div>`).join('')
             : '<div class="mut">За этот месяц записей в «Через фирму» нет.</div>'}
         </div>
         <div class="mfoot">
-          <button type="button" id="icGoFirmM" class="btn btn-pri">↗ Открыть «Через фирму»</button>
+          <button type="button" id="icOpenDay" class="btn btn-pri">📅 Ввод за дату</button>
+          <button type="button" id="icGoFirmM" class="btn btn-out">↗ Через фирму</button>
           <button type="button" id="icFbClose" class="btn btn-out">Закрыть</button>
         </div>
       `, (close) => {
         $('icFbClose').onclick = close;
-        $('icGoFirmM').onclick = () => {
-          close();
-          STATE.firmYear = STATE.incomeYear;
-          STATE.firmMonth = String(mNum);
-          switchTab('firm');
-        };
+        $('icOpenDay').onclick = () => { close(); openDayEntryModal(defaultOpenDate, 'firm'); };
+        $('icGoFirmM').onclick = () => { close(); STATE.firmYear = STATE.incomeYear; STATE.firmMonth = String(mNum); switchTab('firm'); };
+        document.querySelectorAll('[data-iv-day]').forEach(b => b.onclick = () => { close(); openDayEntryModal(b.dataset.ivDay, b.dataset.ivSec || 'firm'); });
       });
       return;
     }
 
-    if (key === 'firm_zp') {
-      const zpInfo = zpInfoByMonth[mNum];
-      const dList = dailyMap[`${mNum}:firm_zp`] || [];
-      openModal(`${MONTHS_RU[mNum-1]} ${STATE.incomeYear} — ЗП Стройрек`, `
-        <div style="margin-bottom:11px;padding:10px 11px;border-radius:10px;background:rgba(37,99,235,.07);border:1px dashed rgba(37,99,235,.42);font-size:12.5px">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:5px;flex-wrap:wrap">
+    // Read-only verification view for firm_zp, firm_profit, and all manual income columns
+    const dList = (dailyMap[`${mNum}:${key}`] || []).slice().sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+    const dailySum = round2(dList.reduce((a, x) => a + (Number(x.amount) || 0), 0));
+    const effVal = getCellEffVal(mNum, key);
+    const isZp = key === 'firm_zp';
+    const isPr = key === 'firm_profit';
+    const zpInfo = isZp ? zpInfoByMonth[mNum] : null;
+    const prKub = isPr ? kubPrByMonth[mNum] : null;
+    const baseManual = isZp ? zpInfo.manualVal : (isPr ? round2(effVal - prKub.sum) : effVal);
+    const legacyRem = round2(baseManual - dailySum);
+
+    openModal(`${MONTHS_RU[mNum-1]} ${STATE.incomeYear} — ${col ? col.label : key} (просмотр)`, `
+      <div class="lstat" style="margin-top:0;margin-bottom:10px;background:var(--alt);color:var(--txt);border-color:var(--brd)">
+        <b>Таблица «Доходы» — только просмотр и проверка.</b> Ввод и правки выполняются через единое окно <b>«📅 Ввод за дату»</b>.
+      </div>
+
+      ${isZp ? `
+        <div style="margin-bottom:10px;padding:9px 11px;border-radius:9px;background:rgba(37,99,235,.07);border:1px dashed rgba(37,99,235,.4);font-size:12.5px">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:5px">
             <span class="b">1. <span class="auto-lock-bdg">🔒 авто из «Сейф КУБ»</span> (${zpInfo.kubItems.length} оп.)</span>
-            <div style="display:flex;align-items:center;gap:6px">
-              <span class="money b" style="color:var(--pri);font-size:14px">${fmtRub(zpInfo.kubSum)}</span>
-              <button type="button" id="icGoKubZp" class="btn btn-xs btn-out" title="Редактируется в родительском разделе «Сейф КУБ»">↗ КУБ</button>
-            </div>
+            <span class="money b" style="color:var(--pri)">${fmtRub(zpInfo.kubSum)}</span>
           </div>
           ${zpInfo.kubItems.length
-            ? zpInfo.kubItems.map(k => `<div style="display:flex;justify-content:space-between;gap:8px;padding:2px 0;font-size:12px"><span>${esc(k.date)} — ${esc(k.desc || k.category)}</span><span class="money b">${fmtRub(k.expense)}</span></div>`).join('')
-            : '<div class="mut" style="font-size:12px">За этот месяц выплат «ЗП Усов» в Сейфе КУБ нет</div>'}
-          <div class="mut" style="font-size:11px;margin-top:5px">Недоступно для редактирования здесь — подтягивается автоматически, в ручное поле ниже его вписывать НЕ нужно.</div>
-        </div>
-
-        <div style="margin-bottom:10px;padding:10px 11px;border-radius:10px;background:var(--alt);border:1px solid var(--brd)">
-          <div class="fld" style="margin-bottom:0">
-            <label>2. ✏️ Ручная часть — официальная ЗП / премии (БЕЗ суммы из КУБ, можно формулой, напр. 9262+5568)</label>
-            <input id="icZpMan" class="inp" value="${esc(zpInfo.manualFormula || (zpInfo.manualVal || ''))}" placeholder="0">
-            <div id="icZpManHint" class="chint"></div>
-          </div>
-        </div>
-
-        ${dList.length ? `
-          <div style="margin-bottom:10px;padding:8px 10px;border-radius:8px;background:var(--pris);font-size:12px">
-            <div class="b" style="margin-bottom:4px">📅 Внесено через «Ввод за дату» (${dList.length} зап.):</div>
-            ${dList.map(d => `<div style="display:flex;justify-content:space-between;gap:8px"><span>${esc(d.date)}${d.desc?' — '+esc(d.desc):''}</span><span class="money b">${fmtRub(d.amount)}</span></div>`).join('')}
-          </div>` : ''}
-
-        <div class="card" style="background:var(--pris);border-color:rgba(37,99,235,.32);padding:9px 12px;margin-bottom:0">
-          <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap">
-            <span class="b" style="font-size:13px">Итого «ЗП Стройрек» (Блок 1 + Блок 2):</span>
-            <span id="icZpTotVal" class="money b" style="font-size:16px;color:var(--pri)">${fmtRub(zpInfo.total)}</span>
-          </div>
-          <div id="icZpTotSub" class="mut" style="font-size:11.5px;margin-top:2px"></div>
-        </div>
-
-        <div class="mfoot">
-          <button type="button" id="icZpCancel" class="btn btn-out">Отмена</button>
-          <button id="icZpSave" class="btn btn-pri">Сохранить ручную часть</button>
-        </div>
-      `, (close) => {
-        const updZpPreview = () => {
-          const raw = $('icZpMan').value.trim();
-          const r = safeEvalMath(raw);
-          if (!r.ok || r.value < 0) {
-            $('icZpManHint').textContent = 'Ошибка в выражении';
-            $('icZpTotVal').textContent = '—';
-            $('icZpTotSub').textContent = '';
-            return;
-          }
-          $('icZpManHint').textContent = raw ? ('= ' + fmtRub(r.value)) : '= 0,00 ₽';
-          const tot = round2(zpInfo.kubSum + r.value);
-          $('icZpTotVal').textContent = fmtRub(tot);
-          $('icZpTotSub').textContent = `КУБ ${fmtRub(zpInfo.kubSum)} + ручная часть ${fmtRub(r.value)} (без задвоений)`;
-        };
-        $('icZpMan').addEventListener('input', updZpPreview);
-        updZpPreview();
-        $('icZpCancel').onclick = close;
-        $('icGoKubZp').onclick = () => {
-          close();
-          STATE.kubYear = STATE.incomeYear;
-          STATE.kubMonth = String(mNum);
-          STATE.kubCat = 'ЗП Усов';
-          switchTab('kub');
-        };
-        $('icZpMan').focus();
-        $('icZpSave').onclick = async () => {
-          const raw = $('icZpMan').value.trim();
-          const r = safeEvalMath(raw);
-          if (!r.ok || r.value < 0) { toast('Укажите корректную сумму (≥ 0)', 'err'); return; }
-          mRow.zpSplit = true;
-          mRow.zpManual = r.value;
-          const fExpr = extractFormula(raw);
-          if (fExpr) mRow.zpManualFormula = fExpr;
-          else delete mRow.zpManualFormula;
-          if (!mRow.values) mRow.values = {};
-          mRow.values.firm_zp = round2(zpInfo.kubSum + r.value);
-          if (mRow.formulas) delete mRow.formulas.firm_zp;
-          await saveVault(); close(); renderIncomes(); toast('Ручная часть «ЗП Стройрек» сохранена');
-        };
-      });
-      return;
-    }
-
-    const curVal = getCellEffVal(mNum, key);
-    const curF = (mRow.formulas && mRow.formulas[key]) || '';
-    const dList = dailyMap[`${mNum}:${key}`] || [];
-    const isKubProfitCol = key === 'firm_profit';
-    const kubMonth = isKubProfitCol ? kubPrByMonth[mNum] : null;
-    const kubDiff = kubMonth ? round2(kubMonth.sum - curVal) : 0;
-
-    openModal(`${MONTHS_RU[mNum-1]} ${STATE.incomeYear} — ${col.label}`, `
-      <div class="lstat" style="margin-top:0;margin-bottom:10px;background:var(--alt);color:var(--txt);border-color:var(--brd)">
-        <b>Источник (${sm.badge}):</b> ${esc(sm.tip)}
-      </div>
-      ${isKubProfitCol ? `
-        <div style="margin-bottom:10px;padding:8px 10px;border-radius:8px;background:${kubDiff>0.5?'var(--reds)':'var(--alt)'};border:1px solid ${kubDiff>0.5?'rgba(220,38,38,.35)':'var(--brd)'};font-size:12px">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;flex-wrap:wrap">
-            <span class="b">🔐 В «Сейф КУБ» (Прибыль Усов): <span class="money">${fmtRub(kubMonth.sum)}</span> (${kubMonth.items.length} оп.)</span>
-            ${kubDiff > 0.5
-              ? `<span class="bdg bdg-r">не хватает +${fmtNum(kubDiff)}</span>`
-              : (Math.abs(kubDiff) <= 0.5 && kubMonth.sum > 0
-                  ? '<span class="bdg bdg-g">Совпадает</span>'
-                  : (curVal > kubMonth.sum + 0.5 ? `<span class="bdg">сверх КУБ: +${fmtNum(round2(curVal - kubMonth.sum))}</span>` : ''))}
-          </div>
-          ${kubMonth.items.length
-            ? kubMonth.items.map(k => `<div style="display:flex;justify-content:space-between;gap:8px"><span>${esc(k.date)} — ${esc(k.desc || k.category)}</span><span class="money b">${fmtRub(k.expense)}</span></div>`).join('')
-            : '<div class="mut">За этот месяц операций в Сейфе КУБ нет</div>'}
-          ${kubMonth.sum > 0 ? `
-            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:7px">
-              <button type="button" id="icKubReplace" class="btn btn-pri btn-xs">📥 Подставить из КУБ (${fmtNum(kubMonth.sum)})</button>
-              ${kubDiff > 0.5 && curVal > 0 ? `<button type="button" id="icKubDiff" class="btn btn-ok btn-xs">＋ Дописать разницу (+${fmtNum(kubDiff)})</button>` : ''}
-            </div>` : ''}
+            ? zpInfo.kubItems.map(k => `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:2px 0;font-size:12px"><span>${esc(k.date)} — ${esc(k.desc || k.category)}</span><span><span class="money b">${fmtRub(k.expense)}</span> <button type="button" class="btn btn-xs btn-out" data-iv-day="${esc(k.date)}" data-iv-sec="kub" style="margin-left:4px">📅</button></span></div>`).join('')
+            : '<div class="mut" style="font-size:12px">Выплат «ЗП Усов» в Сейфе КУБ за этот месяц нет</div>'}
         </div>` : ''}
-      ${dList.length ? `
-        <div style="margin-bottom:10px;padding:8px 10px;border-radius:8px;background:var(--pris);font-size:12px">
-          <div class="b" style="margin-bottom:4px">📅 Внесено через «Ввод за дату» (${dList.length} зап.):</div>
-          ${dList.map(d => `<div style="display:flex;justify-content:space-between;gap:8px"><span>${esc(d.date)}${d.desc?' — '+esc(d.desc):''}</span><span class="money b">${fmtRub(d.amount)}</span></div>`).join('')}
+
+      ${isPr && prKub.items.length ? `
+        <div style="margin-bottom:10px;padding:9px 11px;border-radius:9px;background:rgba(37,99,235,.07);border:1px dashed rgba(37,99,235,.4);font-size:12.5px">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:5px">
+            <span class="b">🔐 В «Сейф КУБ» (Прибыль Усов, ${prKub.items.length} оп.):</span>
+            <span class="money b">${fmtRub(prKub.sum)}</span>
+          </div>
+          ${prKub.items.map(k => `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:2px 0;font-size:12px"><span>${esc(k.date)} — ${esc(k.desc || k.category)}</span><span><span class="money b">${fmtRub(k.expense)}</span> <button type="button" class="btn btn-xs btn-out" data-iv-day="${esc(k.date)}" data-iv-sec="kub" style="margin-left:4px">📅</button></span></div>`).join('')}
         </div>` : ''}
-      <div class="fld">
-        <label>Сумма или формула сложения (например: 15000+5568)</label>
-        <input id="icVal" class="inp" value="${esc(curF || curVal || '')}" placeholder="0">
-        <div id="icHint" class="chint"></div>
+
+      <div style="margin-bottom:10px;padding:9px 11px;border-radius:9px;background:var(--alt);border:1px solid var(--brd);font-size:12.5px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:5px">
+          <span class="b">${isZp ? '2. ' : ''}📅 Записи из «Ввод за дату» (${dList.length} шт.):</span>
+          <span class="money b">${fmtRub(dailySum)}</span>
+        </div>
+        ${dList.length
+          ? dList.map(d => `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:3px 0;border-top:1px dashed var(--brd)"><span>${esc(d.date)}${d.desc ? ' — ' + esc(d.desc) : ''}</span><span><span class="money b">${fmtRub(d.amount)}</span> <button type="button" class="btn btn-xs btn-out" data-iv-day="${esc(d.date)}" data-iv-sec="incomes" style="margin-left:4px">📅</button></span></div>`).join('')
+          : '<div class="mut" style="font-size:12px">Записей через «Ввод за дату» за этот месяц пока нет</div>'}
       </div>
+
+      ${Math.abs(legacyRem) > 0.01 ? `
+        <div style="margin-bottom:10px;padding:8px 10px;border-radius:8px;background:var(--ambs);border:1px solid rgba(217,119,6,.35);font-size:12px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+          <span>Архивный остаток (внесён ранее напрямую): <b class="money">${fmtRub(legacyRem)}</b></span>
+          <button type="button" id="icMigrateLegacy" class="btn btn-out btn-xs" title="Перенести этот остаток в «Ввод за дату» (${prefDate}), чтобы можно было отредактировать или удалить его в едином окне">🔄 Перенести в «Ввод за дату»</button>
+        </div>` : ''}
+
+      <div class="card" style="background:var(--pris);border-color:rgba(37,99,235,.32);padding:9px 12px;margin-bottom:0">
+        <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px">
+          <span class="b">Итого по ячейке:</span>
+          <span class="money b" style="font-size:16px;color:var(--pri)">${fmtRub(effVal)}</span>
+        </div>
+      </div>
+
       <div class="mfoot">
-        ${isKubProfitCol ? `<button type="button" id="icOpenFullRecon" class="btn btn-out">🔍 Сверка за год</button>` : ''}
-        <button id="icSave" class="btn btn-pri">Сохранить</button>
+        <button type="button" id="icOpenDay" class="btn btn-pri">📅 Ввод за дату</button>
+        <button type="button" id="icCloseView" class="btn btn-out">Закрыть</button>
       </div>
     `, (close) => {
-      bindCalcPreview($('icVal'), $('icHint'));
-      const setValAndFire = (valStr) => {
-        $('icVal').value = valStr;
-        $('icVal').dispatchEvent(new Event('input'));
-        $('icVal').focus();
-      };
-      if ($('icKubReplace')) $('icKubReplace').onclick = () => setValAndFire(kubMonth.formula || String(kubMonth.sum));
-      if ($('icKubDiff')) $('icKubDiff').onclick = () => {
-        const curRaw = $('icVal').value.trim().replace(/^=/, '');
-        setValAndFire(curRaw ? `${curRaw}+${kubDiff}` : String(kubDiff));
-      };
-      if ($('icOpenFullRecon')) $('icOpenFullRecon').onclick = () => {
+      $('icCloseView').onclick = close;
+      $('icOpenDay').onclick = () => { close(); openDayEntryModal(defaultOpenDate, 'incomes'); };
+      document.querySelectorAll('[data-iv-day]').forEach(b => b.onclick = () => {
         close();
-        openKubIncomeReconModal(STATE.incomeYear, yObj, key);
-      };
-      $('icVal').focus();
-      $('icSave').onclick = async () => {
-        const raw = $('icVal').value.trim();
-        const r = safeEvalMath(raw);
-        if (!r.ok) { toast('Ошибка в формуле', 'err'); return; }
-        if (!mRow.values) mRow.values = {};
-        mRow.values[key] = r.value;
-        if (!mRow.formulas) mRow.formulas = {};
-        const fExpr = extractFormula(raw);
-        if (fExpr) mRow.formulas[key] = fExpr;
-        else delete mRow.formulas[key];
-        await saveVault(); close(); renderIncomes(); toast('Обновлено');
+        openDayEntryModal(b.dataset.ivDay, b.dataset.ivSec || 'incomes');
+      });
+      if ($('icMigrateLegacy')) $('icMigrateLegacy').onclick = async () => {
+        if (!Array.isArray(STATE.db.dailyIncomes)) STATE.db.dailyIncomes = [];
+        STATE.db.dailyIncomes.push({
+          id: genId('dinc'),
+          date: prefDate,
+          amount: legacyRem,
+          target: 'inc:' + key,
+          desc: 'Перенесено из таблицы «Доходы»',
+          formula: ''
+        });
+        await saveVault();
+        close();
+        openDayEntryModal(prefDate, 'incomes');
+        toast('Перенесено в «Ввод за дату» — теперь можно отредактировать или удалить');
       };
     });
   });
@@ -4731,11 +5511,11 @@ function renderKub(opts = {}) {
     <div class="phead">
       <div>
         <div class="ptitle">${esc((getNavMeta('kub')||{}).icon||'🔐')} ${esc((getNavMeta('kub')||{}).label||'Сейф КУБ')} — корпоративная касса</div>
-        <div class="mut" style="font-size:12px">Проектные приходы, расчёты с партнёрами, выбор и суммирование строк, компенсации Авто (${STATE.db.settings.autoRatePerKm || 30} ₽/км)</div>
+        <div class="mut" style="font-size:12px">Просмотр, сверка по партнёрам и суммирование • ввод и правки — только через «📅 Ввод за дату»</div>
       </div>
       <div class="tbar">
-        <button id="kAddAuto" class="btn btn-ok btn-sm">🚗 + Поездка Авто</button>
-        <button id="kAddOp" class="btn btn-pri btn-sm">+ Операция</button>
+        <button id="kAddAuto" class="btn btn-ok btn-sm">🚗 Поездка Авто (ввод)</button>
+        <button id="kAddOp" class="btn btn-pri btn-sm">📅 Ввод за дату</button>
       </div>
     </div>
 
@@ -4886,8 +5666,7 @@ function renderKub(opts = {}) {
                 <td class="c-hide-empty ${x.income?'c-val':''} tr money pos b" data-lbl="Приход">${x.income ? '+' + fmtNum(x.income) : ''}</td>
                 <td class="c-hide-empty ${x.expense && !x.income?'c-val':''} tr money neg b" data-lbl="Списание">${x.expense ? '−' + fmtNum(x.expense) : ''}</td>
                 <td class="c-acts tr">
-                  <button class="btn btn-xs btn-out" data-k-edit="${esc(x.id)}" title="Редактировать">✏️</button>
-                  <button class="btn btn-xs btn-out" data-k-del="${esc(x.id)}" title="Удалить">🗑</button>
+                  <button class="btn btn-xs btn-out" data-k-day="${esc(x.date)}" title="Открыть эту дату в едином окне «📅 Ввод за дату»">📅</button>
                 </td>
               </tr>`;
             }).join('')}
@@ -4970,22 +5749,16 @@ function renderKub(opts = {}) {
     STATE.kubSearch = tr.dataset.cpFilter; STATE.kubCat = 'all'; renderKub();
   });
 
-  $('kAddAuto').onclick = () => openKubAutoModal();
-  $('kAddOp').onclick = () => openKubModal(null);
+  $('kAddAuto').onclick = () => openDayEntryModal(null, 'kub', { autoAddKubTrip: true });
+  $('kAddOp').onclick = () => openDayEntryModal(null, 'kub');
   document.querySelectorAll('[data-k-sel]').forEach(chk => chk.onchange = () => {
     if (chk.checked) selSet.add(chk.dataset.kSel);
     else selSet.delete(chk.dataset.kSel);
     STATE.kubSelected = [...selSet];
     renderKub();
   });
-  document.querySelectorAll('[data-k-edit]').forEach(b => b.onclick = () => {
-    const it = all.find(x => x.id === b.dataset.kEdit);
-    if (it) openKubModal(it);
-  });
-  document.querySelectorAll('[data-k-del]').forEach(b => b.onclick = async () => {
-    const it = all.find(x => x.id === b.dataset.kDel);
-    if (!it) return;
-    await handleKubDelete(it);
+  document.querySelectorAll('[data-k-day]').forEach(b => b.onclick = () => {
+    openDayEntryModal(b.dataset.kDay, 'kub');
   });
 }
 
@@ -5420,11 +6193,11 @@ function renderFirm(opts = {}) {
     <div class="phead">
       <div>
         <div class="ptitle">${esc((getNavMeta('firm')||{}).icon||'🏢')} ${esc((getNavMeta('firm')||{}).label||'Через фирму')}</div>
-        <div class="mut" style="font-size:12px">Учёт НДС, выбор и копирование строк, суммирование по фильтру и калькулятор прибыли (Лист1)</div>
+        <div class="mut" style="font-size:12px">Просмотр, проверка НДС и калькулятор • ввод и правки — только через «📅 Ввод за дату»</div>
       </div>
       <div class="tbar">
         ${openItems.length ? `<button id="fSettleAll" class="btn btn-out btn-sm">✅ Списать открытые (${openItems.length})</button>` : ''}
-        <button id="fAdd" class="btn btn-pri btn-sm">+ Покупка</button>
+        <button id="fAdd" class="btn btn-pri btn-sm">📅 Ввод за дату</button>
       </div>
     </div>
 
@@ -5533,7 +6306,6 @@ function renderFirm(opts = {}) {
         </div>
         <div class="firm-sum-acts">
           ${selItems.length ? `
-            <button id="fDupSel" class="btn btn-pri btn-xs" title="Создать копии выбранных строк в таблице">📑 Дублировать (${selItems.length})</button>
             <button id="fCopyClip" class="btn btn-ok btn-xs" title="Скопировать выбранные строки и итог в буфер обмена (для Excel)">📋 В буфер (${selItems.length})</button>
             <button id="fCalcFill" class="btn btn-out btn-xs" title="Подставить суммы выбранных строк в калькулятор РУ_НДС / РУ">🧮 В калькулятор</button>
             <button id="fToggleSettleSel" class="btn btn-out btn-xs" title="${selOpenCount ? 'Отметить выбранные как списанные' : 'Снять отметку списания у выбранных'}">${selOpenCount ? '✅ Списать' : '↩ Не спис.'}</button>
@@ -5590,9 +6362,7 @@ function renderFirm(opts = {}) {
                 <td data-lbl="НДС" class="tr">${x.hasVat ? `<span class="bdg bdg-g">${x.vatRate||20}%</span>` : '<span class="bdg">нет</span>'}</td>
                 <td data-lbl="Компенс. НДС" class="tr money ${x.hasVat?'pos b':'mut'}">${fmtNum(calcFirmVat(x))}</td>
                 <td class="c-acts tr">
-                  <button class="btn btn-xs btn-out" data-f-dup="${esc(x.id)}" title="Копировать (дублировать) строку">📑</button>
-                  <button class="btn btn-xs btn-out" data-f-edit="${esc(x.id)}" title="Редактировать">✏️</button>
-                  <button class="btn btn-xs btn-out" data-f-del="${esc(x.id)}" title="Удалить">🗑</button>
+                  <button class="btn btn-xs btn-out" data-f-day="${esc(x.date)}" title="Открыть эту дату в едином окне «📅 Ввод за дату»">📅</button>
                 </td>
               </tr>`;
             }).join('') : '<tr class="tbl-empty-row"><td colspan="9" class="mut">По текущему фильтру записей не найдено</td></tr>'}
@@ -5711,7 +6481,6 @@ function renderFirm(opts = {}) {
     STATE.firmSelected = [];
     renderFirm();
   };
-  if ($('fDupSel')) $('fDupSel').onclick = () => openFirmDuplicateModal(selItems);
   if ($('fCopyClip')) $('fCopyClip').onclick = async () => {
     const targetRows = selItems.length ? selItems : filtered;
     if (!targetRows.length) return;
@@ -5734,7 +6503,7 @@ function renderFirm(opts = {}) {
     toast(targetVal ? `Списано строк: ${selItems.length}` : `Снято списание: ${selItems.length}`);
   };
 
-  $('fAdd').onclick = () => openFirmModal(null);
+  $('fAdd').onclick = () => openDayEntryModal(null, 'firm');
   if ($('fSettleAll')) $('fSettleAll').onclick = async () => {
     if (!confirm(`Отметить все ${openItems.length} открытых записей (НДС ${fmtRub(openVat)}) как списанные?`)) return;
     openItems.forEach(x => { x.writtenOff = true; });
@@ -5750,20 +6519,8 @@ function renderFirm(opts = {}) {
     const it = items.find(x => x.id === chk.dataset.fChk);
     if (it) { it.writtenOff = chk.checked; await saveVault(); renderFirm(); }
   });
-  document.querySelectorAll('[data-f-dup]').forEach(b => b.onclick = () => {
-    const it = items.find(x => x.id === b.dataset.fDup);
-    if (it) openFirmModal(null, it);
-  });
-  document.querySelectorAll('[data-f-edit]').forEach(b => b.onclick = () => {
-    const it = items.find(x => x.id === b.dataset.fEdit);
-    if (it) openFirmModal(it);
-  });
-  document.querySelectorAll('[data-f-del]').forEach(b => b.onclick = async () => {
-    if (!confirm('Удалить запись?')) return;
-    const delId = b.dataset.fDel;
-    STATE.db.firmExpenses.items = items.filter(x => x.id !== delId);
-    STATE.firmSelected = (STATE.firmSelected || []).filter(id => id !== delId);
-    await saveVault(); renderFirm();
+  document.querySelectorAll('[data-f-day]').forEach(b => b.onclick = () => {
+    openDayEntryModal(b.dataset.fDay, 'firm');
   });
 }
 
@@ -5950,10 +6707,10 @@ function renderCar() {
     <div class="phead">
       <div>
         <div class="ptitle">${esc((getNavMeta('car')||{}).icon||'🚗')} ${esc((getNavMeta('car')||{}).label||carCfg.name)}</div>
-        <div class="mut" style="font-size:12px">Владение с ${esc(carCfg.startDate)} • Начальный пробег: ${fmtInt(carCfg.startMileage)} км</div>
+        <div class="mut" style="font-size:12px">Просмотр и статистика (${esc(carCfg.startDate)}, от ${fmtInt(carCfg.startMileage)} км) • ввод — только через «📅 Ввод за дату»</div>
       </div>
       <div class="tbar">
-        <button id="cAdd" class="btn btn-pri btn-sm">+ Расход на авто</button>
+        <button id="cAdd" class="btn btn-pri btn-sm">📅 Ввод за дату</button>
       </div>
     </div>
 
@@ -6038,8 +6795,7 @@ function renderCar() {
                 <td data-lbl="Пробег, км" class="tr money ${x.mileage==null?'c-hide-empty':''}">${x.mileage != null ? fmtInt(x.mileage) : ''}</td>
                 <td class="c-val tr b money">${fmtNum(x.amount)}</td>
                 <td class="c-acts tr">
-                  <button class="btn btn-xs btn-out" data-c-edit="${esc(x.id)}">✏️</button>
-                  <button class="btn btn-xs btn-out" data-c-del="${esc(x.id)}">🗑</button>
+                  <button class="btn btn-xs btn-out" data-c-day="${esc(x.date)}" title="Открыть эту дату в едином окне «📅 Ввод за дату»">📅</button>
                 </td>
               </tr>`).join('')}
           </tbody>
@@ -6049,7 +6805,7 @@ function renderCar() {
   `;
 
   bindCardModeToggles(() => renderCar());
-  $('cAdd').onclick = () => openCarModal(null);
+  $('cAdd').onclick = () => openDayEntryModal(null, 'car');
   if ($('cGoKubAuto')) $('cGoKubAuto').onclick = () => {
     STATE.kubYear = 'all'; STATE.kubMonth = 'all'; STATE.kubCat = 'Авто / поездки';
     switchTab('kub');
@@ -6058,14 +6814,8 @@ function renderCar() {
   document.querySelectorAll('[data-cf]').forEach(b => b.onclick = () => {
     STATE.carFilter = (STATE.carFilter === b.dataset.cf) ? 'all' : b.dataset.cf; renderCar();
   });
-  document.querySelectorAll('[data-c-edit]').forEach(b => b.onclick = () => {
-    const it = items.find(x => x.id === b.dataset.cEdit);
-    if (it) openCarModal(it);
-  });
-  document.querySelectorAll('[data-c-del]').forEach(b => b.onclick = async () => {
-    if (!confirm('Удалить запись по авто?')) return;
-    STATE.db.carExpenses = items.filter(x => x.id !== b.dataset.cDel);
-    await saveVault(); renderCar();
+  document.querySelectorAll('[data-c-day]').forEach(b => b.onclick = () => {
+    openDayEntryModal(b.dataset.cDay, 'car');
   });
 }
 
@@ -6336,11 +7086,11 @@ function renderSavings() {
     <div class="phead">
       <div>
         <div class="ptitle">${esc((getNavMeta('savings')||{}).icon||'🏦')} ${esc((getNavMeta('savings')||{}).label||'Накопления')} и чистый капитал</div>
-        <div class="mut" style="font-size:12px">Снимки остатков по счетам, картам, наличным и валюте (${snaps.length} снимков • Сейф КУБ: <b class="money">${fmtRub(kubLiveBal)}</b>)</div>
+        <div class="mut" style="font-size:12px">Просмотр динамики капитала (${snaps.length} снимков • Сейф КУБ: <b class="money">${fmtRub(kubLiveBal)}</b>) • ввод снимков — через «📅 Ввод за дату»</div>
       </div>
       <div class="tbar">
         <button id="sAccsBtn" class="btn btn-out btn-sm">📋 Счета (${accs.length})</button>
-        <button id="sNewSnap" class="btn btn-pri btn-sm">+ Новый снимок</button>
+        <button id="sNewSnap" class="btn btn-pri btn-sm">📅 Ввод за дату</button>
       </div>
     </div>
 
@@ -6391,7 +7141,7 @@ function renderSavings() {
       <div class="card">
         <div class="chead">
           <div class="ctitle">Текущий снимок №${last.num} (${esc(fmtFullDateRu(last.date))})</div>
-          <button id="sEditLast" class="btn btn-out btn-xs">✏️ Редактировать</button>
+          <button id="sEditLast" class="btn btn-out btn-xs">📅 Открыть дату</button>
         </div>
         <div class="twrap">
           <table class="tbl-cards">
@@ -6443,8 +7193,7 @@ function renderSavings() {
                 <td class="c-val tr b money pos">${fmtRub(t.totalNet)}</td>
                 <td data-lbl="Курсы USD/EUR" class="tr mut" style="font-size:12px">${sn.usdRate ? `${sn.usdRate} / ${sn.eurRate}` : '—'}</td>
                 <td class="c-acts tr">
-                  <button class="btn btn-xs btn-out" data-sn-edit="${esc(sn.id)}">✏️</button>
-                  <button class="btn btn-xs btn-out" data-sn-del="${esc(sn.id)}">🗑</button>
+                  <button class="btn btn-xs btn-out" data-sn-day="${esc(sn.date)}" title="Открыть эту дату в едином окне «📅 Ввод за дату»">📅</button>
                 </td>
               </tr>`;
             }).join('')}
@@ -6485,9 +7234,9 @@ function renderSavings() {
   }
 
   bindCardModeToggles(() => renderSavings());
-  $('sNewSnap').onclick = () => openSnapshotModal(null);
+  $('sNewSnap').onclick = () => openDayEntryModal(null, 'savings');
   $('sAccsBtn').onclick = () => openAccountsModal();
-  if ($('sEditLast')) $('sEditLast').onclick = () => openSnapshotModal(last);
+  if ($('sEditLast')) $('sEditLast').onclick = () => openDayEntryModal(last.date, 'savings');
   if ($('sGoKub')) $('sGoKub').onclick = () => { STATE.kubYear = 'all'; STATE.kubMonth = 'all'; STATE.kubCat = 'all'; switchTab('kub'); };
   if ($('sFlipKubSign') && kubAcc && last) $('sFlipKubSign').onclick = async () => {
     const nextSign = getKubAccountSign(kubAcc, snaps) < 0 ? 1 : -1;
@@ -6503,14 +7252,8 @@ function renderSavings() {
     await saveVault(); renderSavings();
     toast('Автообновление «КУБ Сейф» включено');
   };
-  document.querySelectorAll('[data-sn-edit]').forEach(b => b.onclick = () => {
-    const sn = snaps.find(x => x.id === b.dataset.snEdit);
-    if (sn) openSnapshotModal(sn);
-  });
-  document.querySelectorAll('[data-sn-del]').forEach(b => b.onclick = async () => {
-    if (!confirm('Удалить этот снимок накоплений?')) return;
-    STATE.db.savings.snapshots = snaps.filter(x => x.id !== b.dataset.snDel);
-    await saveVault(); renderSavings();
+  document.querySelectorAll('[data-sn-day]').forEach(b => b.onclick = () => {
+    openDayEntryModal(b.dataset.snDay, 'savings');
   });
 }
 
@@ -9303,7 +10046,7 @@ function renderSettings() {
   $('mainView').innerHTML = `
     <div class="phead">
       <div>
-        <div class="ptitle">⚙️ Настройки, автономность и защита <span class="bdg bdg-b" style="vertical-align:middle">v4.18</span></div>
+        <div class="ptitle">⚙️ Настройки, автономность и защита <span class="bdg bdg-b" style="vertical-align:middle">v4.19</span></div>
         <div class="mut" style="font-size:12px">Локальная работа без интернета, облако Dropbox, экспорт Excel и смена мастер-пароля</div>
       </div>
     </div>
@@ -9656,16 +10399,8 @@ function updateFabVisibility() {
 
 function handleFabClick() {
   if (!STATE.db) return;
-  if (STATE.tab === 'budget' || STATE.tab === 'incomes') {
-    openDayEntryModal(null);
-  } else if (STATE.tab === 'kub') {
-    openKubModal(null);
-  } else if (STATE.tab === 'firm') {
-    openFirmModal(null);
-  } else if (STATE.tab === 'car') {
-    openCarModal(null);
-  } else if (STATE.tab === 'savings') {
-    openSnapshotModal(null);
+  if (['budget','incomes','kub','firm','car','savings','analytics'].includes(STATE.tab)) {
+    openDayEntryModal(null, STATE.tab);
   } else {
     const tbl = (STATE.db.customTables || []).find(t => t.id === STATE.tab);
     if (!tbl) return;
@@ -10006,7 +10741,7 @@ async function boot() {
     btn.onclick = () => switchTab(btn.dataset.tab);
   });
   $('btnSettingsTop').onclick = () => switchTab('settings');
-  if ($('btnDayEntryTop')) $('btnDayEntryTop').onclick = () => openDayEntryModal(null);
+  if ($('btnDayEntryTop')) $('btnDayEntryTop').onclick = () => openDayEntryModal(null, STATE.tab);
   if ($('fabAdd')) $('fabAdd').onclick = handleFabClick;
   $('btnLockNow').onclick = () => { sessionStorage.setItem('fv_manual_lock', '1'); lockApp(); toast('База заблокирована'); };
   $('btnPrivacy').onclick = () => {
