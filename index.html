@@ -454,6 +454,30 @@ tr.row-selected td:first-child{box-shadow:inset 3px 0 0 var(--pri)}
 .layout{align-items:flex-start}
 .sidebar{position:sticky;top:52px;height:calc(100vh - 52px);max-height:calc(100dvh - 52px);overflow-y:auto;overscroll-behavior:contain;z-index:30}
 .main{min-height:calc(100vh - 52px)}
+
+/* === v4.15: READ-ONLY AUTO ROWS FROM PARENT SECTIONS === */
+tr.row-auto-locked td{background:rgba(37,99,235,.06)!important;cursor:default}
+[data-theme="dark"] tr.row-auto-locked td{background:rgba(59,130,246,.11)!important}
+tr.row-auto-locked td:first-child{box-shadow:inset 3px 0 0 var(--pri)}
+tr.row-auto-locked:hover td{background:rgba(37,99,235,.09)!important}
+[data-theme="dark"] tr.row-auto-locked:hover td{background:rgba(59,130,246,.15)!important}
+tr.row-auto-locked.is-amb td{background:rgba(217,119,6,.07)!important}
+tr.row-auto-locked.is-amb td:first-child{box-shadow:inset 3px 0 0 var(--amb)}
+tr.row-auto-locked.is-grn td{background:rgba(5,150,105,.07)!important}
+tr.row-auto-locked.is-grn td:first-child{box-shadow:inset 3px 0 0 var(--grn)}
+.auto-lock-bdg{display:inline-flex;align-items:center;gap:3px;padding:1.5px 7px;border-radius:99px;font-size:10.5px;font-weight:700;background:var(--pris);color:var(--pri);border:1px dashed rgba(37,99,235,.45);vertical-align:middle}
+.auto-lock-bdg.is-amb{background:var(--ambs);color:var(--amb);border-color:rgba(217,119,6,.45)}
+.auto-lock-bdg.is-grn{background:var(--grns);color:var(--grn);border-color:rgba(5,150,105,.45)}
+.auto-lock-cell{display:inline-flex;align-items:center;gap:3px;cursor:pointer;border-radius:4px;padding:2px 4px}
+.auto-lock-cell:hover{background:rgba(217,119,6,.12)}
+.inp-locked{background:var(--alt)!important;color:var(--mut)!important;border-style:dashed!important;cursor:not-allowed!important}
+.day-auto-box{display:flex;flex-direction:column;gap:5px;margin-top:8px;padding-top:8px;border-top:1px dashed var(--brd)}
+.day-auto-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 9px;border-radius:8px;background:rgba(37,99,235,.07);border:1px dashed rgba(37,99,235,.38);font-size:12px}
+[data-theme="dark"] .day-auto-row{background:rgba(59,130,246,.12)}
+@media(max-width:680px){
+  body.card-mode table.tbl-cards tr.row-auto-locked{background:rgba(37,99,235,.08);border-color:rgba(37,99,235,.38);border-style:dashed;box-shadow:inset 3px 0 0 var(--pri)}
+  body.card-mode table.tbl-cards tr.row-auto-locked.is-grn{background:rgba(5,150,105,.08);border-color:rgba(5,150,105,.38);box-shadow:inset 3px 0 0 var(--grn)}
+}
 </style>
 </head>
 <body>
@@ -461,7 +485,7 @@ tr.row-selected td:first-child{box-shadow:inset 3px 0 0 var(--pri)}
   <div class="lock-box">
     <div class="lock-top">
       <div class="lock-ico">₽</div>
-      <div><div style="font-size:20px;font-weight:800">FinVault</div><div style="font-size:12px;color:#94a3b8">Единая зашифрованная база • AES-256-GCM • v4.14</div></div>
+      <div><div style="font-size:20px;font-weight:800">FinVault</div><div style="font-size:12px;color:#94a3b8">Единая зашифрованная база • AES-256-GCM • v4.15</div></div>
     </div>
     <div id="unlockView" class="hidden">
       <div id="quickUnlockBox" class="hidden" style="margin-bottom:10px">
@@ -2009,88 +2033,92 @@ function isMandatoryBasement(item) {
 function getEffectiveBudgetMandatory(yr, m, rec) {
   const firmAuto = getFirmAutoExpensesForMonth(yr, m);
   const raw = Array.isArray(rec && rec.mandatory) ? rec.mandatory : [];
-  const items = [];
-  let fuelHandled = false;
-  let basementHandled = false;
+  const manualItems = [];
+  const autoItems = [];
+  let legacyFuelConsumed = false;
+  let legacyBasConsumed = false;
 
   for (const item of raw) {
     const stored = round2(Number(item.amount) || 0);
-    if (isMandatoryFuel(item)) {
-      if (!fuelHandled && firmAuto.fuel > 0 && !item.manualOverride) {
-        if (stored > firmAuto.fuel + 0.5) {
-          // Preserve larger manual fuel amount (e.g. firm fuel + personal cash/card refueling)
-          items.push({
+    if (isMandatoryFuel(item) && firmAuto.fuel > 0) {
+      if (item.extraOnly) {
+        manualItems.push({ ...item, amount: stored, autoSource: null, readOnly: false, autoItems: [] });
+      } else if (!legacyFuelConsumed) {
+        legacyFuelConsumed = true;
+        const extra = round2(stored - firmAuto.fuel);
+        if (extra > 0.5) {
+          manualItems.push({
             ...item,
-            amount: stored,
+            name: /сверх|личн/i.test(String(item.name || '')) ? item.name : `${item.name} (сверх фирмы)`,
+            amount: extra,
+            formula: '',
             autoSource: null,
-            firmPreserved: true,
+            readOnly: false,
+            isLegacySplit: true,
             firmSum: firmAuto.fuel,
-            extraOverFirm: round2(stored - firmAuto.fuel),
-            autoItems: firmAuto.fuelItems,
-            storedAmount: stored
-          });
-        } else {
-          items.push({
-            ...item,
-            amount: firmAuto.fuel,
-            autoSource: 'firm_fuel',
-            firmSum: firmAuto.fuel,
-            autoItems: firmAuto.fuelItems,
-            storedAmount: stored
+            storedAmount: stored,
+            autoItems: []
           });
         }
-        fuelHandled = true;
-      } else {
-        items.push({ ...item, autoSource: null, firmSum: firmAuto.fuel, autoItems: firmAuto.fuelItems, storedAmount: stored });
-        if (stored > 0) fuelHandled = true;
+      } else if (stored > 0) {
+        manualItems.push({ ...item, amount: stored, autoSource: null, readOnly: false, autoItems: [] });
       }
-    } else if (isMandatoryBasement(item)) {
-      if (!basementHandled && firmAuto.basement > 0 && !item.manualOverride) {
-        items.push({
-          ...item,
-          amount: firmAuto.basement,
-          autoSource: 'firm_basement',
-          firmSum: firmAuto.basement,
-          autoItems: firmAuto.basementItems,
-          storedAmount: stored
-        });
-        basementHandled = true;
-      } else if (basementHandled && firmAuto.basement > 0 && !item.manualOverride && stored <= firmAuto.basement + 0.5) {
-        continue;
-      } else {
-        items.push({ ...item, autoSource: null, firmSum: firmAuto.basement, autoItems: firmAuto.basementItems, storedAmount: stored });
-        if (stored > 0) basementHandled = true;
+    } else if (isMandatoryBasement(item) && firmAuto.basement > 0) {
+      if (item.extraOnly) {
+        manualItems.push({ ...item, amount: stored, autoSource: null, readOnly: false, autoItems: [] });
+      } else if (!legacyBasConsumed) {
+        legacyBasConsumed = true;
+        const extra = round2(stored - firmAuto.basement);
+        if (extra > 0.5) {
+          manualItems.push({
+            ...item,
+            name: /сверх|личн/i.test(String(item.name || '')) ? item.name : `${item.name} (сверх фирмы)`,
+            amount: extra,
+            formula: '',
+            autoSource: null,
+            readOnly: false,
+            isLegacySplit: true,
+            firmSum: firmAuto.basement,
+            storedAmount: stored,
+            autoItems: []
+          });
+        }
+      } else if (stored > 0) {
+        manualItems.push({ ...item, amount: stored, autoSource: null, readOnly: false, autoItems: [] });
       }
     } else {
-      items.push({ ...item, autoSource: null, autoItems: [] });
+      manualItems.push({ ...item, amount: stored, autoSource: null, readOnly: false, autoItems: [] });
     }
   }
 
-  if (!fuelHandled && firmAuto.fuel > 0 && !(rec && rec.skipAutoFuel)) {
-    items.push({
+  if (firmAuto.fuel > 0) {
+    autoItems.push({
       id: '__auto_fuel',
       name: 'Топливо',
       amount: firmAuto.fuel,
       formula: '',
       autoSource: 'firm_fuel',
       autoVirtual: true,
+      readOnly: true,
       firmSum: firmAuto.fuel,
       autoItems: firmAuto.fuelItems
     });
   }
-  if (!basementHandled && firmAuto.basement > 0 && !(rec && rec.skipAutoBasement)) {
-    items.push({
+  if (firmAuto.basement > 0) {
+    autoItems.push({
       id: '__auto_basement',
       name: 'Аренда подвала',
       amount: firmAuto.basement,
       formula: '',
       autoSource: 'firm_basement',
       autoVirtual: true,
+      readOnly: true,
       firmSum: firmAuto.basement,
       autoItems: firmAuto.basementItems
     });
   }
-  return { items, firmAuto };
+
+  return { items: [...manualItems, ...autoItems], manualItems, autoItems, firmAuto };
 }
 
 function getBudgetLinkedIncomeInfo(yr, m, rec) {
@@ -2416,30 +2444,38 @@ function renderBudget() {
             <td class="${incMismatch?'neg b':''}">Общий доход${incMismatch ? ` <span class="bdg bdg-r" title="Расхождение с итогом месяца в таблице «Доходы»">≠ Доходы (${incDiff>0?'+':''}${fmtNum(incDiff)})</span>` : ''}${curF.incomeGeneral ? `<div class="mut" style="font-size:11px;font-weight:400">=${esc(curF.incomeGeneral)}</div>` : ''}</td>
             <td class="tr b money ${incMismatch?'neg':''}">${fmtRub(cur.incomeGeneral)}</td>
           </tr>
-          <tr class="${incMismatch?'row-mismatch-sub':''}">
-            <td class="mut" style="font-size:12px" title="${linkedIncInfo.excludedFirmBuy > 0.5 ? `Доходы (${fmtNum(linkedIncInfo.incTotal)}) − разовые покупки со счёта фирмы (${fmtNum(linkedIncInfo.excludedFirmBuy)}). Топливо и аренда подвала оставлены, т.к. компенсируются в Обязательных.` : 'Совпадает с таблицей «Доходы» без НДС'}">По «Доходам»${linkedIncInfo.excludedFirmBuy > 0.5 ? ` (без покупок фирмы −${fmtNum(linkedIncInfo.excludedFirmBuy)})` : ` (${MONTHS_RU[STATE.budgetMonth-1]})`}</td>
-            <td class="tr" style="font-size:12px">
-              <span class="money ${incMismatch?'neg b':'mut'}">${fmtRub(linkedInc)}</span>
-              ${incMismatch ? `<button id="bPullInc" class="btn btn-out btn-xs" style="margin-left:6px">Подтянуть</button>` : '<span class="bdg bdg-g" style="margin-left:5px">Совпадает</span>'}
+          <tr class="${incMismatch?'row-mismatch-sub':'row-auto-locked'}">
+            <td style="font-size:12px" title="${linkedIncInfo.excludedFirmBuy > 0.5 ? `Доходы (${fmtNum(linkedIncInfo.incTotal)}) − разовые покупки со счёта фирмы (${fmtNum(linkedIncInfo.excludedFirmBuy)}). Топливо и аренда подвала оставлены, т.к. компенсируются в Обязательных.` : 'Рассчитано автоматически из раздела «Доходы» (недоступно для редактирования здесь)'}">
+              <span class="auto-lock-bdg">🔒 авто из «Доходы»</span>
+              ${linkedIncInfo.excludedFirmBuy > 0.5 ? `<span class="mut" style="margin-left:4px">без покупок фирмы −${fmtNum(linkedIncInfo.excludedFirmBuy)}</span>` : `<span class="mut" style="margin-left:4px">${MONTHS_RU[STATE.budgetMonth-1]}</span>`}
+            </td>
+            <td class="tr" style="font-size:12px;white-space:nowrap">
+              <span class="money ${incMismatch?'neg b':'b'}">${fmtRub(linkedInc)}</span>
+              ${incMismatch ? `<button id="bPullInc" class="btn btn-out btn-xs" style="margin-left:5px">Подтянуть</button>` : '<span class="bdg bdg-g" style="margin-left:4px">OK</span>'}
+              <button type="button" class="btn btn-xs btn-out" id="bGoInc" style="margin-left:3px" title="Открыть родительский раздел «Доходы»">↗</button>
             </td>
           </tr>
           <tr class="${kubMismatch?'row-mismatch':''}">
             <td class="${kubMismatch?'neg b':''}">Возвраты Стройрек${kubMismatch ? ` <span class="bdg bdg-r" title="Расхождение с суммой «Авто / поездки» в Сейфе КУБ за этот месяц">≠ Сейф КУБ (${kubDiff>0?'+':''}${fmtNum(kubDiff)})</span>` : ''}${curF.returnsFirm ? `<div class="mut" style="font-size:11px;font-weight:400">=${esc(curF.returnsFirm)}</div>` : ''}</td>
             <td class="tr money ${kubMismatch?'neg b':''}">${fmtRub(cur.returnsFirm)}</td>
           </tr>
-          <tr class="${kubMismatch?'row-mismatch-sub':''}">
-            <td class="mut" style="font-size:12px">Сверка: «Авто / поездки» в Сейфе КУБ</td>
-            <td class="tr" style="font-size:12px">
-              <span class="money ${kubMismatch?'neg b':'mut'}">${fmtRub(linkedKubAuto)}</span>
-              ${kubMismatch ? `<button id="bPullKub" class="btn btn-out btn-xs" style="margin-left:6px">Подставить</button>` : '<span class="bdg bdg-g" style="margin-left:5px">Совпадает</span>'}
+          <tr class="${kubMismatch?'row-mismatch-sub':'row-auto-locked'}">
+            <td style="font-size:12px" title="Подтягивается автоматически из «Сейф КУБ → Авто / поездки» (недоступно для редактирования здесь)">
+              <span class="auto-lock-bdg">🔒 авто из «Сейф КУБ»</span>
+              <span class="mut" style="margin-left:4px">Авто / поездки</span>
+            </td>
+            <td class="tr" style="font-size:12px;white-space:nowrap">
+              <span class="money ${kubMismatch?'neg b':'b'}">${fmtRub(linkedKubAuto)}</span>
+              ${kubMismatch ? `<button id="bPullKub" class="btn btn-out btn-xs" style="margin-left:5px">Подставить</button>` : '<span class="bdg bdg-g" style="margin-left:4px">OK</span>'}
+              <button type="button" class="btn btn-xs btn-out" id="bGoKubAuto" style="margin-left:3px" title="Открыть родительский раздел «Сейф КУБ»">↗</button>
             </td>
           </tr>
           <tr><td>Возвраты магазины / покупки${curF.returnsShop ? `<div class="mut" style="font-size:11px">=${esc(curF.returnsShop)}</div>` : ''}</td><td class="tr money">${fmtRub(cur.returnsShop)}</td></tr>
-          <tr><td>Остаток прошлого месяца ${cur.rec.prevBalanceOverride !== null ? '<span class="bdg">ручн.</span>' : '<span class="bdg bdg-b">авто</span>'}${cur.rec.prevBalanceOverride !== null && curF.prevBalanceOverride ? `<div class="mut" style="font-size:11px">=${esc(curF.prevBalanceOverride)}</div>` : ''}</td><td class="tr money ${cur.prevBalance>=0?'pos':'neg'}">${fmtRub(cur.prevBalance)}</td></tr>
+          <tr class="${cur.rec.prevBalanceOverride === null ? 'row-auto-locked' : ''}"><td>Остаток прошлого месяца ${cur.rec.prevBalanceOverride !== null ? '<span class="bdg">ручн.</span>' : '<span class="auto-lock-bdg">🔒 автоперенос</span>'}${cur.rec.prevBalanceOverride !== null && curF.prevBalanceOverride ? `<div class="mut" style="font-size:11px">=${esc(curF.prevBalanceOverride)}</div>` : ''}</td><td class="tr money ${cur.prevBalance>=0?'pos':'neg'}">${fmtRub(cur.prevBalance)}</td></tr>
           <tr style="border-top:2px solid var(--brd)"><td class="b">Итого доступно в месяце</td><td class="tr b money">${fmtRub(cur.totalAvailable)}</td></tr>
-          ${cur.firmOtherTotal > 0 ? `<tr style="background:var(--alt)" title="Разовые покупки со счёта фирмы (кроме Топлива и Аренды подвала, которые в Обязательных). Учтены в общих расходах, но не уменьшают личный остаток на руках.">
-            <td style="font-size:12.5px">🏢 Покупки со счёта фирмы <span class="bdg bdg-b" style="font-size:10px">⚡ из Фирмы</span></td>
-            <td class="tr money b" style="color:var(--pri)">${fmtRub(cur.firmOtherTotal)}</td>
+          ${cur.firmOtherTotal > 0 ? `<tr class="row-auto-locked" title="Разовые покупки со счёта фирмы (кроме Топлива и Аренды подвала, которые в Обязательных). Только для чтения — редактируется в разделе «Через фирму».">
+            <td style="font-size:12.5px">🏢 Покупки со счёта фирмы <span class="auto-lock-bdg" style="margin-left:4px">🔒 авто из «Через фирму»</span></td>
+            <td class="tr money b" style="color:var(--pri);white-space:nowrap">${fmtRub(cur.firmOtherTotal)} <button type="button" class="btn btn-xs btn-out" id="bGoFirmTop" style="margin-left:4px" title="Открыть родительский раздел «Через фирму»">↗</button></td>
           </tr>` : ''}
         </table>
       </div>
@@ -2457,21 +2493,29 @@ function renderBudget() {
             <thead><tr><th>Статья</th><th class="tr">Сумма</th><th style="width:68px"></th></tr></thead>
             <tbody>
               ${cur.effectiveMandatory.length ? cur.effectiveMandatory.map(m => {
-                const isAuto = !!m.autoSource;
-                const isPres = !!m.firmPreserved;
-                const autoTip = isAuto && m.autoItems && m.autoItems.length
-                  ? 'Подтянуто автоматически из «Через фирму»: ' + m.autoItems.map(x => `${x.date} ${x.agent}: ${fmtNum(x.amount)}`).join('; ')
-                  : (isPres
-                      ? `Сохранена ручная сумма (больше «Через фирму»). В «Через фирму»: ${fmtRub(m.firmSum)}, сверх фирмы: +${fmtRub(m.extraOverFirm)}`
-                      : '');
+                const isLocked = !!m.readOnly;
+                if (isLocked) {
+                  const autoTip = (m.autoItems && m.autoItems.length)
+                    ? 'Автоматически из родительского раздела «Через фирму» (только чтение): ' + m.autoItems.map(x => `${x.date} ${x.agent}: ${fmtNum(x.amount)}`).join('; ')
+                    : 'Автоматически из родительского раздела «Через фирму» (недоступно для редактирования здесь)';
+                  return `
+                  <tr class="row-auto-locked" title="${esc(autoTip)}">
+                    <td>
+                      <div class="b">${esc(m.name)} <span class="auto-lock-bdg" style="margin-left:4px">🔒 авто из «Через фирму»</span></div>
+                      ${m.autoItems && m.autoItems.length ? `<div class="mut" style="font-size:11px">${m.autoItems.map(x => `${esc(fmtShortDateRu(x.date))} ${esc(x.agent)}: ${fmtNum(x.amount)}`).join(' + ')}</div>` : ''}
+                    </td>
+                    <td class="tr b money" style="color:var(--pri)">${fmtRub(m.amount)}</td>
+                    <td class="tr" style="white-space:nowrap">
+                      <button type="button" class="btn btn-xs btn-out" data-go-firm-m="${esc(m.autoSource)}" title="Редактируется в родительском разделе «Через фирму» — нажмите для перехода">↗</button>
+                    </td>
+                  </tr>`;
+                }
                 return `
                 <tr>
-                  <td title="${esc(autoTip)}">
+                  <td>
                     ${esc(m.name)}
-                    ${isAuto ? `<span class="bdg bdg-b" style="margin-left:4px;font-size:10px" title="${esc(autoTip)}">⚡ из Фирмы</span>` : ''}
-                    ${isPres ? `<span class="bdg" style="margin-left:4px;font-size:10px" title="${esc(autoTip)}">Фирма ${fmtNum(m.firmSum)} + ${fmtNum(m.extraOverFirm)}</span>` : ''}
-                    ${m.manualOverride ? '<span class="bdg" style="margin-left:4px;font-size:10px">ручн.</span>' : ''}
-                    ${!isAuto && m.formula ? `<div class="mut" style="font-size:11px">=${esc(m.formula)}</div>` : ''}
+                    ${m.isLegacySplit ? `<span class="bdg" style="margin-left:4px;font-size:10px" title="Личная часть сверх суммы из «Через фирму» (${fmtRub(m.firmSum)})">ручн. сверх фирмы</span>` : ''}
+                    ${m.formula ? `<div class="mut" style="font-size:11px">=${esc(m.formula)}</div>` : ''}
                   </td>
                   <td class="tr b money">${fmtRub(m.amount)}</td>
                   <td class="tr">
@@ -2539,15 +2583,15 @@ function renderBudget() {
               </tr>`;
             }).join('') : '<tr class="tbl-empty-row"><td colspan="4" class="mut">Трат в этом месяце пока нет</td></tr>'}
             ${cur.firmOtherItems.length ? `
-              <tr class="tbl-sum-row" style="border-top:2px solid var(--brd);background:var(--pris)">
+              <tr class="tbl-sum-row row-auto-locked" style="border-top:2px solid var(--brd)" title="Автоматически подтянуто из родительского раздела «Через фирму» — редактирование доступно только там">
                 <td class="c-date" style="white-space:nowrap">
                   <span class="b" style="color:var(--pri)">🏢 Через фирму</span>
                   <span class="bdg bdg-b" style="margin-left:5px">${cur.firmOtherItems.length} поз.</span>
                 </td>
                 <td class="c-main">
                   <div style="display:flex;flex-wrap:wrap;gap:5px;align-items:center">
-                    <span class="bdg bdg-b">⚡ авто из «Через фирму»</span>
-                    <span class="mut" style="font-size:11.5px">оплачено со счёта фирмы (кроме топлива/подвала) • на остаток наличных не влияет</span>
+                    <span class="auto-lock-bdg">🔒 авто из «Через фирму»</span>
+                    <span class="mut" style="font-size:11.5px">только чтение • оплачено со счёта фирмы (кроме топл./подвала), на личный баланс не влияет</span>
                   </div>
                   <details class="bday-det">
                     <summary>Состав покупок со счёта фирмы (${cur.firmOtherItems.length})</summary>
@@ -2565,7 +2609,7 @@ function renderBudget() {
                   </details>
                 </td>
                 <td class="c-val tr b money" style="color:var(--pri)">${fmtRub(cur.firmOtherTotal)}</td>
-                <td class="c-acts tr"><button type="button" class="btn btn-xs btn-out" id="bGoFirm" title="Открыть «Через фирму»">🏢</button></td>
+                <td class="c-acts tr"><button type="button" class="btn btn-xs btn-out" id="bGoFirm" title="Редактируется в родительском разделе «Через фирму» — нажмите для перехода">↗ Фирма</button></td>
               </tr>` : ''}
           </tbody>
         </table>
@@ -2640,10 +2684,23 @@ function renderBudget() {
     STATE.budgetMonth = Number(tr.dataset.jumpM); renderBudget(); window.scrollTo({ top: 0, behavior: 'smooth' });
   });
 
-  if ($('bGoFirm')) $('bGoFirm').onclick = () => {
+  const jumpToFirmMonth = () => {
     STATE.firmYear = STATE.budgetYear;
     STATE.firmMonth = String(STATE.budgetMonth);
     switchTab('firm');
+  };
+  if ($('bGoFirm')) $('bGoFirm').onclick = jumpToFirmMonth;
+  if ($('bGoFirmTop')) $('bGoFirmTop').onclick = jumpToFirmMonth;
+  document.querySelectorAll('[data-go-firm-m]').forEach(btn => btn.onclick = jumpToFirmMonth);
+  if ($('bGoInc')) $('bGoInc').onclick = () => {
+    STATE.incomeYear = STATE.budgetYear;
+    switchTab('incomes');
+  };
+  if ($('bGoKubAuto')) $('bGoKubAuto').onclick = () => {
+    STATE.kubYear = STATE.budgetYear;
+    STATE.kubMonth = String(STATE.budgetMonth);
+    STATE.kubCat = 'Авто / поездки';
+    switchTab('kub');
   };
   if ($('bPullInc')) $('bPullInc').onclick = async () => {
     cur.rec.incomeGeneral = linkedInc;
@@ -2679,24 +2736,13 @@ function renderBudget() {
     const id = b.dataset.mEdit;
     const effItem = cur.effectiveMandatory.find(x => x.id === id);
     const rawItem = cur.rec.mandatory.find(x => x.id === id) || null;
-    if (effItem) openMandatoryModal(cur, rawItem, effItem);
+    if (effItem && !effItem.readOnly) openMandatoryModal(cur, rawItem, effItem);
   });
   document.querySelectorAll('[data-m-del]').forEach(b => b.onclick = async () => {
     const id = b.dataset.mDel;
-    if (id === '__auto_fuel') {
-      if (!confirm('Скрыть автоподтяжку «Топливо» в этом месяце?')) return;
-      cur.rec.skipAutoFuel = true;
-      await saveVault(); renderBudget(); return;
-    }
-    if (id === '__auto_basement') {
-      if (!confirm('Скрыть автоподтяжку «Аренда подвала» в этом месяце?')) return;
-      cur.rec.skipAutoBasement = true;
-      await saveVault(); renderBudget(); return;
-    }
-    const rawItem = cur.rec.mandatory.find(x => x.id === id);
-    if (!confirm('Удалить статью обязательных расходов?')) return;
-    if (rawItem && isMandatoryFuel(rawItem)) cur.rec.skipAutoFuel = true;
-    if (rawItem && isMandatoryBasement(rawItem)) cur.rec.skipAutoBasement = true;
+    const effItem = cur.effectiveMandatory.find(x => x.id === id);
+    if (effItem && effItem.readOnly) return;
+    if (!confirm('Удалить ручную статью обязательных расходов? (Автостроки из «Через фирму» сохранятся)')) return;
     cur.rec.mandatory = cur.rec.mandatory.filter(x => x.id !== id);
     await saveVault(); renderBudget();
   });
@@ -2856,48 +2902,37 @@ function openBudgetFirmCleanupModal(yearStr) {
 function openMandatoryModal(cur, item, effItem = null) {
   const tpl = STATE.db.settings.mandatoryTemplate || [];
   const view = effItem || item;
-  const isAuto = !!(effItem && effItem.autoSource);
-  const autoItems = (effItem && effItem.autoItems) || [];
-  const isFuelOrBas = view && (isMandatoryFuel(view) || isMandatoryBasement(view));
-  const autoSum = autoItems.length ? round2(autoItems.reduce((a, x) => a + (Number(x.amount) || 0), 0)) : 0;
+  const firmAuto = cur.firmAuto || { fuel: 0, basement: 0 };
 
   openModal(view ? 'Редактировать обязательный расход' : 'Новый обязательный расход', `
     ${!view && tpl.length ? `<div class="pgrid">${tpl.map(t => `<button class="pbtn" type="button" data-tpl="${esc(t)}">${esc(t)}</button>`).join('')}</div>` : ''}
-    ${(isFuelOrBas && autoSum > 0) ? `
+    ${(effItem && effItem.isLegacySplit) ? `
       <div class="lstat" style="margin-top:0;margin-bottom:10px;background:var(--pris);color:var(--txt);border-color:rgba(37,99,235,.3)">
-        <b>${isAuto ? '⚡ Автоматически из «Через фирму»:' : '🏢 Сумма в «Через фирму»:'}</b> <span class="money b">${fmtRub(autoSum)}</span>
-        ${(effItem && effItem.firmPreserved) ? `<div class="mut" style="font-size:11.5px;margin-top:2px">Сохранена ваша большая ручная сумма (сверх фирмы: +${fmtRub(effItem.extraOverFirm)})</div>` : ''}
-        ${autoItems.map(x => `<div style="display:flex;justify-content:space-between;font-size:12px;margin-top:2px"><span>${esc(x.date)} — ${esc(x.agent)}</span><span class="money b">${fmtRub(x.amount)}</span></div>`).join('')}
+        <b>🔒 В отдельной автостроке из «Через фирму»:</b> <span class="money b">${fmtRub(effItem.firmSum)}</span><br>
+        <span style="font-size:12px">Здесь указана только ваша личная часть <b>сверх</b> суммы фирмы.</span>
       </div>` : ''}
-    <div class="fld"><label>Название статьи</label><input id="bmName" class="inp" value="${esc(view ? view.name : '')}" placeholder="Ипотека, ЖКХ, Топливо..."></div>
-    <div class="fld"><label>Сумма (поддерживает + - * /)</label><input id="bmAmt" class="inp" value="${esc(view ? ((!isAuto && view.formula) || view.amount) : '')}" placeholder="26845.29"><div id="bmHint" class="chint"></div></div>
+    <div class="fld"><label>Название статьи</label><input id="bmName" class="inp" value="${esc(view ? view.name : '')}" placeholder="Ипотека, ЖКХ, Топливо (личные)..."></div>
+    <div class="fld"><label>Сумма (сохраняет все слагаемые, + - * /)</label><input id="bmAmt" class="inp" value="${esc(view ? (view.formula || view.amount) : '')}" placeholder="26845.29"><div id="bmHint" class="chint"></div></div>
     <div class="mfoot">
-      ${(isFuelOrBas && autoSum > 0 && item && (item.manualOverride || (effItem && effItem.firmPreserved))) ? `<button type="button" id="bmResetAuto" class="btn btn-out">🔄 Взять из Фирмы (${fmtNum(autoSum)})</button>` : ''}
-      <button id="bmSave" class="btn btn-pri">${isAuto ? 'Сохранить вручную' : 'Сохранить'}</button>
+      <button id="bmSave" class="btn btn-pri">Сохранить</button>
     </div>
   `, (close) => {
     bindCalcPreview($('bmAmt'), $('bmHint'));
     document.querySelectorAll('[data-tpl]').forEach(b => b.onclick = () => { $('bmName').value = b.dataset.tpl; $('bmAmt').focus(); });
-    if ($('bmResetAuto')) $('bmResetAuto').onclick = async () => {
-      if (item) { delete item.manualOverride; item.amount = autoSum; item.formula = ''; }
-      await saveVault(); close(); renderBudget(); toast('Включена автоподтяжка из «Через фирму»');
-    };
     $('bmSave').onclick = async () => {
       const name = $('bmName').value.trim();
       const r = safeEvalMath($('bmAmt').value);
       if (!name || !r.ok) { toast('Заполните название и корректную сумму', 'err'); return; }
       const formula = extractFormula($('bmAmt').value);
+      const isFuelExtra = isMandatoryFuel({ name }) && firmAuto.fuel > 0;
+      const isBasExtra = isMandatoryBasement({ name }) && firmAuto.basement > 0;
       if (item) {
         item.name = name; item.amount = r.value; item.formula = formula;
-        if (isAuto || (isFuelOrBas && autoSum > 0 && Math.abs(r.value - autoSum) > 0.01)) {
-          item.manualOverride = true;
-        }
+        if (isFuelExtra || isBasExtra || (effItem && effItem.isLegacySplit)) item.extraOnly = true;
       } else {
         const obj = { id: genId('mnd'), name, amount: r.value, formula };
-        if (isAuto && Math.abs(r.value - autoSum) > 0.01) obj.manualOverride = true;
+        if (isFuelExtra || isBasExtra) obj.extraOnly = true;
         cur.rec.mandatory.push(obj);
-        if (isMandatoryFuel(obj)) delete cur.rec.skipAutoFuel;
-        if (isMandatoryBasement(obj)) delete cur.rec.skipAutoBasement;
       }
       await saveVault(); close(); renderBudget(); toast('Сохранено');
     };
@@ -3061,6 +3096,7 @@ function openDayEntryModal(initialDate) {
         <button type="button" id="deAddExp" class="btn btn-pri btn-xs">＋ Расход</button>
       </div>
       <div id="deExpHost" class="be-list" style="margin-top:0"></div>
+      <div id="deExpAutoHost" class="day-auto-box hidden"></div>
     </div>
 
     <!-- INCOMES SECTION -->
@@ -3070,6 +3106,7 @@ function openDayEntryModal(initialDate) {
         <button type="button" id="deAddInc" class="btn btn-ok btn-xs">＋ Доход / возврат</button>
       </div>
       <div id="deIncHost" class="be-list" style="margin-top:0"></div>
+      <div id="deIncAutoHost" class="day-auto-box hidden"></div>
       <label class="chk" style="margin-top:8px;margin-bottom:0;font-size:12px">
         <input type="checkbox" id="deSyncBudInc" ${syncBudgetInc?'checked':''}> Автоматически прибавлять доходы к «Общему доходу» в Бюджете
       </label>
@@ -3225,12 +3262,53 @@ function openDayEntryModal(initialDate) {
       }
     };
 
+    const renderDayAutoParentRows = () => {
+      // 1. Read-only parent Firm expenses on activeDate
+      const expAutoEl = $('deExpAutoHost');
+      if (expAutoEl) {
+        const linkedFirmIds = new Set(expRows.map(r => r.firmId).filter(Boolean));
+        const firmOnDay = ((STATE.db.firmExpenses && STATE.db.firmExpenses.items) || [])
+          .filter(x => String(x.date || '') === activeDate && !linkedFirmIds.has(x.id));
+        if (firmOnDay.length) {
+          expAutoEl.classList.remove('hidden');
+          expAutoEl.innerHTML = firmOnDay.map(fi => `
+            <div class="day-auto-row" title="Автоматически из родительского раздела «Через фирму» — только чтение">
+              <span><span class="auto-lock-bdg">🔒 авто из «Через фирму»</span> <b style="margin-left:4px">${esc(fi.agent || 'Покупка')}</b> <span class="bdg">${esc(fi.type || 'счёт')}</span></span>
+              <span class="money b" style="color:var(--pri)">${fmtRub(fi.amount)}</span>
+            </div>`).join('');
+        } else {
+          expAutoEl.classList.add('hidden');
+          expAutoEl.innerHTML = '';
+        }
+      }
+      // 2. Read-only parent KUB Safe payouts to Usov on activeDate
+      const incAutoEl = $('deIncAutoHost');
+      if (incAutoEl) {
+        const kubOnDay = (STATE.db.kubSafe || []).filter(x =>
+          String(x.date || '') === activeDate && Number(x.expense) > 0 &&
+          (isKubZpUsovItem(x) || isKubProfitUsovItem(x) || isKubVatCompItem(x) || x.category === 'Авто / поездки')
+        );
+        if (kubOnDay.length) {
+          incAutoEl.classList.remove('hidden');
+          incAutoEl.innerHTML = kubOnDay.map(k => `
+            <div class="day-auto-row" title="Автоматически из родительского раздела «Сейф КУБ» — только чтение">
+              <span><span class="auto-lock-bdg is-grn">🔒 авто из «Сейф КУБ»</span> <b style="margin-left:4px">${esc(k.category || '')}</b>${k.desc ? ` — ${esc(k.desc)}` : ''}</span>
+              <span class="money b pos">+${fmtRub(k.expense)}</span>
+            </div>`).join('');
+        } else {
+          incAutoEl.classList.add('hidden');
+          incAutoEl.innerHTML = '';
+        }
+      }
+    };
+
     const switchDate = (newDt) => {
       if (!newDt) return;
       loadDay(newDt);
       $('deDate').value = activeDate;
       renderExpRows();
       renderIncRows();
+      renderDayAutoParentRows();
     };
 
     const saveCurrentDay = async () => {
@@ -3382,6 +3460,7 @@ function openDayEntryModal(initialDate) {
 
     renderExpRows();
     renderIncRows();
+    renderDayAutoParentRows();
   }, { wide: true });
 }
 
@@ -3926,19 +4005,13 @@ function renderIncomes() {
               const renderEditableCell = (c, extraCls = '') => {
                 if (c.key === 'vat_comp' && mVatInfo) {
                   const v = mVatInfo.value;
-                  const tipParts = [];
-                  if (mVatInfo.source === 'manual') {
-                    tipParts.push('Задано вручную (нажмите, чтобы вернуть авто из Сейфа КУБ)');
-                  }
+                  const tipParts = ['🔒 Только чтение — автоматически подтягивается из «Сейф КУБ»'];
                   if (mVatInfo.kubItems.length) {
-                    tipParts.push('Из Сейфа КУБ: ' + mVatInfo.kubItems.map(k => `${k.date} ${k.desc || k.category}: ${fmtNum(k.expense)}`).join('; '));
+                    tipParts.push(mVatInfo.kubItems.map(k => `${k.date} ${k.desc || k.category}: ${fmtNum(k.expense)}`).join('; '));
                   } else if (!v) {
-                    tipParts.push('В Сейфе КУБ за этот месяц нет списаний «Компенсация НДС». Нажмите для ручного ввода.');
+                    tipParts.push('Списаний «Компенсация НДС» за этот месяц в Сейфе КУБ нет');
                   }
-                  const badge = mVatInfo.source === 'manual'
-                    ? ' <span style="font-size:9.5px;color:var(--mut)" title="Задано вручную">✎</span>'
-                    : '';
-                  return `<td class="tr money ${extraCls}"><span class="cedit" title="${esc(tipParts.join(' • '))}" data-im="${m.month}" data-ik="vat_comp" style="${v?'color:var(--amb);font-weight:700':''}">${v ? fmtNum(v) : '<span class="mut">—</span>'}${badge}</span></td>`;
+                  return `<td class="tr money ${extraCls}"><span class="auto-lock-cell" title="${esc(tipParts.join(' • '))}" data-im="${m.month}" data-ik="vat_comp" style="${v?'color:var(--amb);font-weight:700':''}">${v ? `<span style="font-size:10px;opacity:.75">🔒</span>${fmtNum(v)}` : '<span class="mut">—</span>'}</span></td>`;
                 }
                 const v = Number(vals[c.key]) || 0;
                 const f = m.formulas && m.formulas[c.key];
@@ -4063,47 +4136,36 @@ function renderIncomes() {
 
     if (key === 'vat_comp') {
       const vInfo = vatInfoByMonth[mNum];
-      const curF = (mRow.formulas && mRow.formulas.vat_comp) || '';
-      openModal(`${MONTHS_RU[mNum-1]} ${STATE.incomeYear} — Компенсация НДС`, `
-        <div class="lstat" style="margin-top:0;margin-bottom:10px;background:var(--alt);color:var(--txt);border-color:var(--brd)">
-          <b>Режим:</b> ${vInfo.source === 'manual' ? '✏️ Ручное переопределение' : '⚡ Автоматически из «Сейф КУБ»'}
-          ${vInfo.kubItems.length ? ` • найдено операций в КУБ: <b>${vInfo.kubItems.length}</b> на <b class="money">${fmtRub(vInfo.kubSum)}</b>` : ' • в Сейфе КУБ за этот месяц списаний НДС нет'}
+      openModal(`${MONTHS_RU[mNum-1]} ${STATE.incomeYear} — Компенсация НДС (только чтение)`, `
+        <div class="lstat" style="margin-top:0;margin-bottom:10px;background:var(--ambs);color:var(--txt);border-color:rgba(217,119,6,.4)">
+          <span class="auto-lock-bdg is-amb">🔒 авто из «Сейф КУБ»</span>
+          <div style="margin-top:5px">Значение <b>недоступно для ручного редактирования</b> здесь — оно автоматически рассчитывается из операций «Компенсация НДС» в родительском разделе «Сейф КУБ».</div>
         </div>
         ${vInfo.kubItems.length ? `
-          <div style="margin-bottom:10px;padding:8px 10px;border-radius:8px;background:var(--ambs);border:1px solid rgba(217,119,6,.3);font-size:12px">
-            <div class="b" style="margin-bottom:4px">🔐 Подтянуто из «Сейф КУБ»:</div>
-            ${vInfo.kubItems.map(k => `<div style="display:flex;justify-content:space-between;gap:8px"><span>${esc(k.date)} — ${esc(k.desc || k.category)} <span class="mut">(${esc(k.category || '')})</span></span><span class="money b">${fmtRub(k.expense)}</span></div>`).join('')}
-          </div>` : ''}
-        <div class="fld">
-          <label>Ручное значение (если нужно переопределить сумму из Сейфа КУБ)</label>
-          <input id="icVal" class="inp" value="${esc(curF || vInfo.value || '')}" placeholder="0">
-          <div id="icHint" class="chint"></div>
-        </div>
+          <div style="margin-bottom:10px;padding:8px 10px;border-radius:8px;background:var(--alt);border:1px solid var(--brd);font-size:12.5px">
+            <div class="b" style="margin-bottom:5px">🔐 Источник — «Сейф КУБ» (${vInfo.kubItems.length} оп. на <span class="money" style="color:var(--amb)">${fmtRub(vInfo.kubSum)}</span>):</div>
+            ${vInfo.kubItems.map(k => `<div style="display:flex;justify-content:space-between;gap:8px;padding:2px 0"><span>${esc(k.date)} — ${esc(k.desc || k.category)}</span><span class="money b">${fmtRub(k.expense)}</span></div>`).join('')}
+          </div>` : '<div class="mut" style="font-size:12.5px;margin-bottom:10px">За этот месяц в «Сейф КУБ» списаний «Компенсация НДС» нет.</div>'}
         <div class="mfoot">
-          ${(mRow.vatManual || vInfo.source === 'stored') ? `<button type="button" id="icResetVatAuto" class="btn btn-out">🔄 Вернуть авто из КУБ (${fmtNum(vInfo.kubSum)})</button>` : ''}
-          <button type="button" id="icSave" class="btn btn-pri">Сохранить вручную</button>
+          ${mRow.vatManual ? `<button type="button" id="icResetVatAuto" class="btn btn-out">🔄 Сбросить старый ручной ввод</button>` : ''}
+          <button type="button" id="icGoKubVat" class="btn btn-pri">↗ Открыть «Сейф КУБ»</button>
+          <button type="button" id="icVatClose" class="btn btn-out">Закрыть</button>
         </div>
       `, (close) => {
-        bindCalcPreview($('icVal'), $('icHint'));
+        $('icVatClose').onclick = close;
+        $('icGoKubVat').onclick = () => {
+          close();
+          STATE.kubYear = STATE.incomeYear;
+          STATE.kubMonth = String(mNum);
+          STATE.kubCat = 'Компенсация НДС';
+          switchTab('kub');
+        };
         if ($('icResetVatAuto')) $('icResetVatAuto').onclick = async () => {
           delete mRow.vatManual;
           if (!mRow.values) mRow.values = {};
           mRow.values.vat_comp = 0;
           if (mRow.formulas) delete mRow.formulas.vat_comp;
-          await saveVault(); close(); renderIncomes(); toast('Включён авторасчёт НДС из Сейфа КУБ');
-        };
-        $('icSave').onclick = async () => {
-          const raw = $('icVal').value.trim();
-          const r = safeEvalMath(raw);
-          if (!r.ok) { toast('Ошибка в формуле', 'err'); return; }
-          if (!mRow.values) mRow.values = {};
-          mRow.values.vat_comp = r.value;
-          mRow.vatManual = true;
-          if (!mRow.formulas) mRow.formulas = {};
-          const fExpr = extractFormula(raw);
-          if (fExpr) mRow.formulas.vat_comp = fExpr;
-          else delete mRow.formulas.vat_comp;
-          await saveVault(); close(); renderIncomes(); toast('Сохранено вручную');
+          await saveVault(); close(); renderIncomes(); toast('Включён чистый авторасчёт НДС из Сейфа КУБ');
         };
       });
       return;
@@ -4113,6 +4175,12 @@ function renderIncomes() {
     const curF = (mRow.formulas && mRow.formulas[key]) || '';
     const dList = dailyMap[`${mNum}:${key}`] || [];
     const isKubLinkedCol = key === 'firm_zp' || key === 'firm_profit';
+    const isFirmBuyCol = key === 'firm_buy';
+    const firmYm = `${STATE.incomeYear}-${String(mNum).padStart(2, '0')}`;
+    const firmMonthItems = isFirmBuyCol
+      ? ((STATE.db.firmExpenses && STATE.db.firmExpenses.items) || []).filter(x => getFirmItemYm(x) === firmYm).sort((a,b)=>String(a.date||'').localeCompare(String(b.date||'')))
+      : [];
+    const firmMonthSum = isFirmBuyCol ? round2(firmMonthItems.reduce((a, x) => a + (Number(x.amount) || 0), 0)) : 0;
     const kubMonth = isKubLinkedCol ? (key === 'firm_profit' ? kubPrByMonth[mNum] : kubZpByMonth[mNum]) : null;
     const kubDiff = kubMonth ? round2(kubMonth.sum - curVal) : 0;
 
@@ -4139,6 +4207,16 @@ function renderIncomes() {
               ${curVal > 0 ? `<button type="button" id="icKubAdd" class="btn btn-out btn-xs">＋ Прибавить из КУБ (+${fmtNum(kubMonth.sum)})</button>` : ''}
               ${kubDiff > 0.5 && curVal > 0 ? `<button type="button" id="icKubDiff" class="btn btn-ok btn-xs">＋ Дописать разницу (+${fmtNum(kubDiff)})</button>` : ''}
             </div>` : ''}
+        </div>` : ''}
+      ${isFirmBuyCol ? `
+        <div style="margin-bottom:10px;padding:8px 10px;border-radius:8px;background:rgba(37,99,235,.07);border:1px dashed rgba(37,99,235,.4);font-size:12px">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;flex-wrap:wrap">
+            <span class="b"><span class="auto-lock-bdg">🔒 из «Через фирму»</span> <span class="money" style="margin-left:4px">${fmtRub(firmMonthSum)}</span> (${firmMonthItems.length} шт.)</span>
+            <button type="button" id="icGoFirmM" class="btn btn-xs btn-out">↗ Через фирму</button>
+          </div>
+          ${firmMonthItems.length
+            ? firmMonthItems.map(fi => `<div style="display:flex;justify-content:space-between;gap:8px"><span>${esc(fi.date)} — ${esc(fi.agent || fi.type)}</span><span class="money b">${fmtRub(fi.amount)}</span></div>`).join('')
+            : '<div class="mut">За этот месяц покупок в «Через фирму» нет</div>'}
         </div>` : ''}
       ${dList.length ? `
         <div style="margin-bottom:10px;padding:8px 10px;border-radius:8px;background:var(--pris);font-size:12px">
@@ -4170,6 +4248,12 @@ function renderIncomes() {
       if ($('icKubDiff')) $('icKubDiff').onclick = () => {
         const curRaw = $('icVal').value.trim().replace(/^=/, '');
         setValAndFire(curRaw ? `${curRaw}+${kubDiff}` : String(kubDiff));
+      };
+      if ($('icGoFirmM')) $('icGoFirmM').onclick = () => {
+        close();
+        STATE.firmYear = STATE.incomeYear;
+        STATE.firmMonth = String(mNum);
+        switchTab('firm');
       };
       if ($('icOpenFullRecon')) $('icOpenFullRecon').onclick = () => {
         close();
@@ -5758,6 +5842,29 @@ function renderCar() {
         <table class="tbl-cards">
           <thead><tr><th>Дата</th><th>Назначение</th><th class="tr">Объём, л</th><th class="tr">Пробег, км</th><th class="tr">Сумма</th><th style="width:70px"></th></tr></thead>
           <tbody>
+            ${kubComp > 0 ? (() => {
+              const kubAutoList = (STATE.db.kubSafe || [])
+                .filter(x => Number(x.expense) > 0 && x.category === 'Авто / поездки')
+                .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+              return `
+              <tr class="row-auto-locked is-grn" title="Автоматически подтянуто из родительского раздела «Сейф КУБ» — редактирование доступно только там">
+                <td class="c-date" style="white-space:nowrap"><span class="b pos">🔐 Сейф КУБ</span></td>
+                <td class="c-main">
+                  <div class="b">Компенсация поездок (Авто) <span class="auto-lock-bdg is-grn" style="margin-left:4px">🔒 авто из «Сейф КУБ»</span></div>
+                  <details class="bday-det">
+                    <summary>Показать поездки из Сейфа КУБ (${kubAutoList.length} шт.)</summary>
+                    <div class="bday-items">
+                      ${kubAutoList.slice(0, 30).map(k => `<div class="bday-item"><span class="bday-item-l"><span class="mut">${esc(k.date)}</span> — ${esc(k.desc || 'Авто')}${k.formula ? ` <span class="mut">(=${esc(k.formula)})</span>` : ''}</span><span class="money b pos">−${fmtRub(k.expense)}</span></div>`).join('')}
+                      ${kubAutoList.length > 30 ? `<div class="mut" style="font-size:11px">...и ещё ${kubAutoList.length - 30} поездок (откройте «Сейф КУБ»)</div>` : ''}
+                    </div>
+                  </details>
+                </td>
+                <td class="c-hide-empty"></td>
+                <td class="c-hide-empty"></td>
+                <td class="c-val tr b money pos">−${fmtNum(kubComp)}</td>
+                <td class="c-acts tr"><button type="button" class="btn btn-xs btn-out" id="cGoKubAuto" title="Редактируется в родительском разделе «Сейф КУБ» — нажмите для перехода">↗ КУБ</button></td>
+              </tr>`;
+            })() : ''}
             ${filtered.map(x => `
               <tr>
                 <td class="c-date" style="white-space:nowrap">${esc(x.date)}</td>
@@ -5785,6 +5892,10 @@ function renderCar() {
 
   bindCardModeToggles(() => renderCar());
   $('cAdd').onclick = () => openCarModal(null);
+  if ($('cGoKubAuto')) $('cGoKubAuto').onclick = () => {
+    STATE.kubYear = 'all'; STATE.kubMonth = 'all'; STATE.kubCat = 'Авто / поездки';
+    switchTab('kub');
+  };
   $('cSearch').oninput = (e) => { STATE.carSearch = e.target.value; renderCar(); };
   document.querySelectorAll('[data-cf]').forEach(b => b.onclick = () => {
     STATE.carFilter = (STATE.carFilter === b.dataset.cf) ? 'all' : b.dataset.cf; renderCar();
@@ -6136,13 +6247,14 @@ function renderSavings() {
                 const isKub = kubAcc && kubAcc.id === a.id;
                 const kubCalc = isKub ? calcKubAccountValue(a, snaps, null) : null;
                 const accF = (!eff.isLiveKub && last.formulas && last.formulas[a.id]) ? last.formulas[a.id] : '';
-                return `<tr>
+                return `<tr class="${isKub && eff.isLiveKub ? 'row-auto-locked' : ''}" ${isKub && eff.isLiveKub ? `title="Автоматически обновляется из родительского раздела «Сейф КУБ» (текущий остаток сейфа: ${fmtRub(eff.rawBal)}) — недоступно для ручного редактирования"` : ''}>
                   <td class="c-main">
                     <div class="b">
                       ${esc(a.name)}
                       ${isKub && eff.isLiveKub
-                        ? `<span class="bdg bdg-g" style="margin-left:5px" title="Обновляется автоматически в реальном времени из «Сейф КУБ» (текущий остаток сейфа: ${fmtRub(eff.rawBal)})">⚡ авто из КУБ</span>
-                           <button type="button" class="btn btn-xs btn-out" id="sFlipKubSign" style="margin-left:4px;padding:1px 6px;font-size:10.5px" title="Переключить знак (долг «−» / актив «+»)">знак: ${eff.sign<0?'−':'+'}</button>`
+                        ? `<span class="auto-lock-bdg" style="margin-left:5px">🔒 авто из «Сейф КУБ»</span>
+                           <button type="button" class="btn btn-xs btn-out" id="sFlipKubSign" style="margin-left:4px;padding:1px 6px;font-size:10.5px" title="Переключить знак (долг «−» / актив «+»)">знак: ${eff.sign<0?'−':'+'}</button>
+                           <button type="button" class="btn btn-xs btn-out" id="sGoKub" style="margin-left:3px;padding:1px 6px;font-size:10.5px" title="Открыть родительский раздел «Сейф КУБ»">↗</button>`
                         : (isKub ? `<span class="bdg" style="margin-left:5px">ручн.</span> <button type="button" class="btn btn-xs btn-out" id="sEnableKubAuto" style="margin-left:4px;padding:1px 6px;font-size:10.5px">🔄 Вкл. авто (${fmtNum(kubCalc.value)})</button>` : '')}
                     </div>
                     ${accF ? `<div class="mut" style="font-size:11px">=${esc(accF)}</div>` : ''}
@@ -6218,6 +6330,7 @@ function renderSavings() {
   $('sNewSnap').onclick = () => openSnapshotModal(null);
   $('sAccsBtn').onclick = () => openAccountsModal();
   if ($('sEditLast')) $('sEditLast').onclick = () => openSnapshotModal(last);
+  if ($('sGoKub')) $('sGoKub').onclick = () => { STATE.kubYear = 'all'; STATE.kubMonth = 'all'; STATE.kubCat = 'all'; switchTab('kub'); };
   if ($('sFlipKubSign') && kubAcc && last) $('sFlipKubSign').onclick = async () => {
     const nextSign = getKubAccountSign(kubAcc, snaps) < 0 ? 1 : -1;
     kubAcc.kubSign = nextSign;
@@ -6282,18 +6395,19 @@ function openSnapshotModal(snap) {
         ? initKubVal
         : (savedF || ((base.values && base.values[a.id] !== undefined) ? base.values[a.id] : ''));
       if (isKub) {
-        const initHint = useLiveAuto
-          ? `⚡ Автообновление: текущий остаток Сейфа КУБ ${fmtRub(initKubBal)} → ${fmtRub(initKubVal)}`
+        const lockLiveKub = isLiveTarget;
+        const initHint = lockLiveKub
+          ? `🔒 Только чтение: остаток Сейфа КУБ ${fmtRub(initKubBal)} → ${fmtRub(initKubVal)} (редактируется в «Сейф КУБ»)`
           : `Сейф КУБ на ${fmtFullDateRu(initDate)}: ${fmtRub(initKubBal)} (нажмите «🔄 Из КУБ» для обновления)`;
         return `<div class="fld">
           <div class="sn-kub-head">
-            <label>${esc(a.name)} (${esc(a.currency)}) <span class="bdg bdg-b">⚡ из Сейф КУБ</span></label>
+            <label>${esc(a.name)} (${esc(a.currency)}) <span class="auto-lock-bdg">${lockLiveKub ? '🔒 авто из «Сейф КУБ»' : '⚡ из Сейф КУБ'}</span></label>
             <div class="sn-kub-acts">
               <button type="button" id="snKubSign" class="btn btn-xs btn-out" title="Переключить знак (+ актив / − долг)">${activeKubSign < 0 ? 'Знак: −' : 'Знак: +'}</button>
-              <button type="button" id="snKubRefresh" class="btn btn-xs btn-out" title="Подтянуть актуальный остаток из Сейфа КУБ на дату снимка">🔄 Из КУБ</button>
+              ${!lockLiveKub ? '<button type="button" id="snKubRefresh" class="btn btn-xs btn-out" title="Подтянуть актуальный остаток из Сейфа КУБ на дату снимка">🔄 Из КУБ</button>' : '<button type="button" id="snGoKub" class="btn btn-xs btn-out" title="Перейти в родительский раздел «Сейф КУБ»">↗ КУБ</button>'}
             </div>
           </div>
-          <input class="inp sn-acc-inp" id="snKubInp" data-aid="${esc(a.id)}" data-cur="${esc(a.currency)}" value="${esc(val)}" placeholder="0">
+          <input class="inp sn-acc-inp ${lockLiveKub ? 'inp-locked' : ''}" id="snKubInp" data-aid="${esc(a.id)}" data-cur="${esc(a.currency)}" value="${esc(lockLiveKub ? initKubVal : val)}" ${lockLiveKub ? 'readonly' : ''} placeholder="0">
           <div class="chint" id="snKubHint">${esc(initHint)}</div>
         </div>`;
       }
@@ -6305,23 +6419,26 @@ function openSnapshotModal(snap) {
     }).join('')}
     <div class="mfoot"><button id="snSave" class="btn btn-pri">Сохранить снимок</button></div>
   `, (close) => {
-    let kubUserEdited = !!(snap && (!isLiveTarget || snap.kubManual));
+    let kubUserEdited = !!(snap && !isLiveTarget);
     const applyKubForCurrentDate = (force = false) => {
       if (!kubAcc || !$('snKubInp')) return;
       const dt = $('snDate').value || todayIso();
       const rawBal = getKubSafeBalance(isLiveTarget ? null : dt);
       const signedVal = round2(activeKubSign * rawBal);
-      if (force || !kubUserEdited) {
+      if (isLiveTarget || force || !kubUserEdited) {
         $('snKubInp').value = signedVal;
-        if (force) kubUserEdited = false;
+        if (isLiveTarget || force) kubUserEdited = false;
       }
       if ($('snKubSign')) $('snKubSign').textContent = activeKubSign < 0 ? 'Знак: −' : 'Знак: +';
       if ($('snKubHint')) {
-        $('snKubHint').textContent = !kubUserEdited
-          ? `Сейф КУБ на ${fmtFullDateRu(dt)}: ${fmtRub(rawBal)} → подставлено ${fmtRub(signedVal)}`
-          : `Сейф КУБ на ${fmtFullDateRu(dt)}: ${fmtRub(rawBal)} (изменено вручную — нажмите «🔄 Из КУБ» для сброса)`;
+        $('snKubHint').textContent = isLiveTarget
+          ? `🔒 Только чтение: остаток Сейфа КУБ ${fmtRub(rawBal)} → ${fmtRub(signedVal)} (редактируется в «Сейф КУБ»)`
+          : (!kubUserEdited
+              ? `Сейф КУБ на ${fmtFullDateRu(dt)}: ${fmtRub(rawBal)} → подставлено ${fmtRub(signedVal)}`
+              : `Сейф КУБ на ${fmtFullDateRu(dt)}: ${fmtRub(rawBal)} (изменено вручную — нажмите «🔄 Из КУБ» для сброса)`);
       }
     };
+    if ($('snGoKub')) $('snGoKub').onclick = () => { close(); switchTab('kub'); };
 
     document.querySelectorAll('.sn-acc-inp').forEach(inp => {
       if (inp.id === 'snKubInp') return;
@@ -6414,7 +6531,7 @@ function openSnapshotModal(snap) {
         eurRate: $('snEur').value ? Number($('snEur').value) : null,
         values: vals,
         formulas,
-        kubManual: isLiveTarget ? !!kubUserEdited : !!(snap && snap.kubManual)
+        kubManual: isLiveTarget ? false : !!(snap && snap.kubManual)
       };
       if (snap) Object.assign(snap, obj);
       else STATE.db.savings.snapshots.push(obj);
@@ -6993,8 +7110,8 @@ function renderAnalytics() {
             </div>`;
           }).join('') : '<div class="mut">Нет данных по доходам за выбранный год</div>'}
           ${totIncVat ? `
-            <div style="border-top:1px dashed var(--brd);padding-top:8px;margin-top:4px;display:flex;justify-content:space-between;align-items:baseline;font-size:12.5px">
-              <span class="b" style="color:var(--amb)">⚡ Компенсация НДС (отдельно от доходов)</span>
+            <div class="day-auto-row" style="margin-top:4px;border-color:rgba(217,119,6,.45);background:var(--ambs)">
+              <span class="b" style="color:var(--amb)">Компенсация НДС <span class="auto-lock-bdg is-amb" style="margin-left:4px">🔒 авто из «Сейф КУБ»</span></span>
               <span class="money b" style="color:var(--amb)">${fmtRub(totIncVat)} <span class="mut" style="font-weight:500;font-size:11.5px">(ср. ${fmtRub(totIncVat / activeMonths)}/мес)</span></span>
             </div>` : ''}
         </div>
@@ -7017,8 +7134,8 @@ function renderAnalytics() {
           ${(() => {
             const yrFirmOth = round2(Array.from({ length: 12 }, (_, i) => getFirmAutoExpensesForMonth(yr, i + 1).other).reduce((a, b) => a + b, 0));
             if (!yrFirmOth) return '';
-            return `<div style="border-top:1px dashed var(--brd);padding-top:8px;margin-top:4px;display:flex;justify-content:space-between;align-items:baseline;font-size:12.5px;gap:8px;flex-wrap:wrap">
-              <span class="b" style="color:var(--pri)">🏢 Покупки со счёта фирмы (кроме топл./подвала)</span>
+            return `<div class="day-auto-row" style="margin-top:4px">
+              <span class="b" style="color:var(--pri)">🏢 Покупки со счёта фирмы <span class="auto-lock-bdg" style="margin-left:4px">🔒 авто из «Через фирму»</span></span>
               <span class="money b" style="color:var(--pri)">${fmtRub(yrFirmOth)} <span class="mut" style="font-weight:500;font-size:11.5px">(всего с фирмой: ${fmtRub(round2(totExp + yrFirmOth))})</span></span>
             </div>`;
           })()}
@@ -9090,7 +9207,7 @@ function renderSettings() {
   $('mainView').innerHTML = `
     <div class="phead">
       <div>
-        <div class="ptitle">⚙️ Настройки, автономность и защита <span class="bdg bdg-b" style="vertical-align:middle">v4.14</span></div>
+        <div class="ptitle">⚙️ Настройки, автономность и защита <span class="bdg bdg-b" style="vertical-align:middle">v4.15</span></div>
         <div class="mut" style="font-size:12px">Локальная работа без интернета, облако Dropbox, экспорт Excel и смена мастер-пароля</div>
       </div>
     </div>
