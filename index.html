@@ -485,7 +485,7 @@ tr.row-auto-locked.is-grn td:first-child{box-shadow:inset 3px 0 0 var(--grn)}
   <div class="lock-box">
     <div class="lock-top">
       <div class="lock-ico">₽</div>
-      <div><div style="font-size:20px;font-weight:800">FinVault</div><div style="font-size:12px;color:#94a3b8">Единая зашифрованная база • AES-256-GCM • v4.15</div></div>
+      <div><div style="font-size:20px;font-weight:800">FinVault</div><div style="font-size:12px;color:#94a3b8">Единая зашифрованная база • AES-256-GCM • v4.16</div></div>
     </div>
     <div id="unlockView" class="hidden">
       <div id="quickUnlockBox" class="hidden" style="margin-bottom:10px">
@@ -1604,13 +1604,13 @@ function buildExcelWorkbookXml() {
   pushBuiltin('firm', 'Через_фирму', fRows);
   pushBuiltin('car', 'KIA_Sorento', cRows);
   pushBuiltin('savings', 'Накопления', sRows);
-  const aRows = [['Год','Месяц','Доходы (без НДС)','Зарплата (Пок.+ЗП)','Компенс. НДС','Расходы (Бюджет)','Итог мес. (Δ Бюдж.)','Остаток Бюджета','Рубли на руках','Всего капитал (с вал.)']];
+  const aRows = [['Год','Месяц','Доходы (без НДС)','Зарплата (Пок.+ЗП)','Компенс. НДС','Расходы (Бюджет)','Итог мес.','Остаток Бюджета','Рубли на руках','Всего капитал (с вал.)','Невязка (Рубли − Бюджет)']];
   const anYears = [...new Set([...Object.keys(db.budget || {}), ...Object.keys(db.incomes || {})])].sort();
   for (const yr of anYears) {
     const anData = buildAnalyticsYearData(yr);
     for (const r of anData.rows) {
       if (r.incClean || r.incVat || r.totalExp || r.hasSnap) {
-        aRows.push([Number(yr), MONTHS_RU[r.month - 1], r.incClean, r.incSalary, r.incVat, r.totalExp, r.netMonth, r.endBalance ?? '', r.handRub ?? '', r.handTotal ?? '']);
+        aRows.push([Number(yr), MONTHS_RU[r.month - 1], r.incClean, r.incSalary, r.incVat, r.totalExp, r.netMonth, r.endBalance ?? '', r.handRub ?? '', r.handTotal ?? '', r.diffRub ?? '']);
       }
     }
   }
@@ -6618,35 +6618,8 @@ function openAccountsModal() {
   });
 }
 
-/* ==================== TAB 6B: ANALYTICS (INCOMES / EXPENSES / SAVINGS RECONCILIATION) ==================== */
-function getBudgetMonthNet(yr, m) {
-  const bYr = STATE.db && STATE.db.budget && STATE.db.budget[String(yr)];
-  if (!bYr) return null;
-  const computed = computeBudgetYear(String(yr));
-  const row = computed[m - 1];
-  return row ? row.netMonth : null;
-}
-
-function sumBudgetNetBetween(prevYear, prevMonth, curYear, curMonth) {
-  let y = prevYear, m = prevMonth + 1;
-  if (m > 12) { m = 1; y++; }
-  let sum = 0, months = 0;
-  while (y < curYear || (y === curYear && m <= curMonth)) {
-    const bYr = STATE.db && STATE.db.budget && STATE.db.budget[String(y)];
-    if (!bYr) return null;
-    const net = getBudgetMonthNet(y, m);
-    if (net === null) return null;
-    sum = round2(sum + net);
-    months++;
-    if (months > 18) return null;
-    m++;
-    if (m > 12) { m = 1; y++; }
-  }
-  return months > 0 ? { sum, months } : null;
-}
-
+/* ==================== TAB 6B: ANALYTICS (INCOMES / EXPENSES / CASH ON HAND) ==================== */
 function buildAnalyticsYearData(yearStr) {
-  const yrNum = Number(yearStr);
   const hasBudget = !!(STATE.db.budget && STATE.db.budget[yearStr]);
   const budMonths = hasBudget ? computeBudgetYear(yearStr) : null;
   const accs = (STATE.db.savings && STATE.db.savings.accounts) || [];
@@ -6664,19 +6637,6 @@ function buildAnalyticsYearData(yearStr) {
     snapCountByYm[ym] = (snapCountByYm[ym] || 0) + 1;
   }
 
-  // Find last snapshot strictly before this year for January baseline delta
-  const prevBeforeYear = allSnaps
-    .filter(sn => String(sn.date).slice(0, 7) < `${yearStr}-01`)
-    .slice(-1)[0] || null;
-  let lastSnapTrack = prevBeforeYear
-    ? {
-        y: Number(String(prevBeforeYear.date).slice(0, 4)),
-        m: Number(String(prevBeforeYear.date).slice(5, 7)),
-        sn: prevBeforeYear,
-        totals: calcSnapshotTotals(prevBeforeYear, accs)
-      }
-    : null;
-
   const rows = [];
   for (let m = 1; m <= 12; m++) {
     const ym = `${yearStr}-${String(m).padStart(2, '0')}`;
@@ -6692,12 +6652,10 @@ function buildAnalyticsYearData(yearStr) {
     const netMonth = b ? b.netMonth : 0;
     const endBalance = b ? b.endBalance : null;
     const effIncome = incClean || (b ? b.incomeGeneral : 0);
-    const savRate = budInflow > 0 ? (netMonth / budInflow * 100) : null;
 
     const snapPack = snapByYm[ym] || null;
     let handRub = null, handFx = null, handTotal = null, snapNum = null, snapDate = null;
-    let handRubDelta = null, handTotalDelta = null, budDeltaSpan = null, spanMonths = 0;
-    let diffRub = null, diffTotal = null, prevSnapRef = null;
+    let diffRub = null, diffTotal = null;
 
     if (snapPack) {
       handRub = snapPack.totals.rub;
@@ -6705,32 +6663,23 @@ function buildAnalyticsYearData(yearStr) {
       handTotal = snapPack.totals.totalNet;
       snapNum = snapPack.sn.num;
       snapDate = snapPack.sn.date;
-      if (lastSnapTrack) {
-        handRubDelta = round2(handRub - lastSnapTrack.totals.rub);
-        handTotalDelta = round2(handTotal - lastSnapTrack.totals.totalNet);
-        prevSnapRef = `#${lastSnapTrack.sn.num} (${fmtShortDateRu(lastSnapTrack.sn.date)})`;
-        const bSpan = sumBudgetNetBetween(lastSnapTrack.y, lastSnapTrack.m, yrNum, m);
-        if (bSpan) {
-          budDeltaSpan = bSpan.sum;
-          spanMonths = bSpan.months;
-          diffRub = round2(handRubDelta - budDeltaSpan);
-          diffTotal = round2(handTotalDelta - budDeltaSpan);
-        }
+      if (endBalance !== null) {
+        diffRub = round2(handRub - endBalance);
+        diffTotal = round2(handTotal - endBalance);
       }
-      lastSnapTrack = { y: yrNum, m, sn: snapPack.sn, totals: snapPack.totals };
     }
 
     rows.push({
       month: m, ym,
       incClean, incVat, incSalary, effIncome,
-      budInflow, mandatory, everyday, totalExp, netExp, netMonth, endBalance, savRate,
+      budInflow, mandatory, everyday, totalExp, netExp, netMonth, endBalance,
       hasSnap: !!snapPack, snapCount: snapCountByYm[ym] || 0,
       snapNum, snapDate, handRub, handFx, handTotal,
-      handRubDelta, handTotalDelta, budDeltaSpan, spanMonths, diffRub, diffTotal, prevSnapRef
+      diffRub, diffTotal
     });
   }
 
-  return { rows, hasBudget, prevBeforeYear: prevBeforeYear ? { sn: prevBeforeYear, totals: calcSnapshotTotals(prevBeforeYear, accs) } : null };
+  return { rows, hasBudget };
 }
 
 function renderAnalytics() {
@@ -6744,19 +6693,17 @@ function renderAnalytics() {
   if (!years.includes(STATE.analyticsYear)) STATE.analyticsYear = years[years.length - 1];
   const yr = STATE.analyticsYear;
   const basis = STATE.analyticsBasis === 'total' ? 'total' : 'rub';
-  const basisLabel = basis === 'total' ? 'Общий капитал (с вал.)' : 'Рубли на руках';
+  const basisLabel = basis === 'total' ? 'Весь капитал (с вал.)' : 'Рубли на руках';
 
-  const { rows, hasBudget, prevBeforeYear } = buildAnalyticsYearData(yr);
+  const { rows, hasBudget } = buildAnalyticsYearData(yr);
   const totIncClean = round2(rows.reduce((a, r) => a + r.incClean, 0));
   const totIncVat = round2(rows.reduce((a, r) => a + r.incVat, 0));
   const totSalary = round2(rows.reduce((a, r) => a + r.incSalary, 0));
-  const totBudInflow = round2(rows.reduce((a, r) => a + r.budInflow, 0));
   const totMand = round2(rows.reduce((a, r) => a + r.mandatory, 0));
   const totEvery = round2(rows.reduce((a, r) => a + r.everyday, 0));
   const totExp = round2(rows.reduce((a, r) => a + r.totalExp, 0));
   const totNetExp = round2(rows.reduce((a, r) => a + r.netExp, 0));
   const totNetBud = round2(rows.reduce((a, r) => a + r.netMonth, 0));
-  const yearSavRate = totBudInflow > 0 ? (totNetBud / totBudInflow * 100) : null;
   const salaryPct = totIncClean > 0 ? (totSalary / totIncClean * 100) : 0;
   const activeMonths = rows.filter(r => r.incClean > 0 || r.totalExp > 0 || r.budInflow > 0).length || 12;
   const lastBudRow = [...rows].reverse().find(r => r.budInflow > 0 || r.totalExp > 0) || rows[11];
@@ -6764,13 +6711,8 @@ function renderAnalytics() {
 
   const snapRows = rows.filter(r => r.hasSnap);
   const lastSnapRow = snapRows.length ? snapRows[snapRows.length - 1] : null;
-  const firstRefVal = prevBeforeYear
-    ? (basis === 'total' ? prevBeforeYear.totals.totalNet : prevBeforeYear.totals.rub)
-    : (snapRows.length ? (basis === 'total' ? snapRows[0].handTotal : snapRows[0].handRub) : null);
   const lastHandVal = lastSnapRow ? (basis === 'total' ? lastSnapRow.handTotal : lastSnapRow.handRub) : null;
-  const yearHandDelta = (lastHandVal !== null && firstRefVal !== null && (prevBeforeYear || snapRows.length > 1))
-    ? round2(lastHandVal - firstRefVal) : null;
-  const yearReconDiff = (yearHandDelta !== null && hasBudget) ? round2(yearHandDelta - totNetBud) : null;
+  const lastSnapDiff = lastSnapRow ? (basis === 'total' ? lastSnapRow.diffTotal : lastSnapRow.diffRub) : null;
 
   // --- CHART 1: Monthly Incomes vs Expenses vs Net (grouped bars + line) ---
   const c1Step = 66, c1PadL = 38, c1PadR = 30, c1PadT = 28, c1PadB = 34, c1H = 220;
@@ -6844,11 +6786,13 @@ function renderAnalytics() {
     const yBud = hasBudget ? c2Y(r.endBalance || 0) : null;
     const yRub = r.hasSnap ? c2Y(r.handRub) : null;
     const yCap = (r.hasSnap && r.handFx !== null) ? c2Y(r.handTotal) : null;
+    const pDiff = basis === 'total' ? r.diffTotal : r.diffRub;
     const tip = [
       `${MONTHS_RU[i]} ${yr}`,
       hasBudget ? `Остаток Бюджета: ${fmtRub(r.endBalance)}` : null,
-      r.hasSnap ? `Рубли на руках (#${r.snapNum}, ${fmtShortDateRu(r.snapDate)}): ${fmtRub(r.handRub)}` : 'Снимка накоплений за месяц нет',
-      (r.hasSnap && r.handFx !== null) ? `Всего капитал (с вал.): ${fmtRub(r.handTotal)}` : null
+      r.hasSnap ? `Рубли на руках (#${r.snapNum}, ${fmtShortDateRu(r.snapDate)}): ${fmtRub(r.handRub)}` : 'Снимка за месяц нет',
+      (r.hasSnap && r.handFx !== null) ? `Весь капитал (с вал.): ${fmtRub(r.handTotal)}` : null,
+      pDiff !== null ? `Невязка (${basisLabel} − Бюджет): ${pDiff>=0?'+':''}${fmtRub(pDiff)}` : null
     ].filter(Boolean).join('\n');
 
     return `<g class="an-pt" data-an2-idx="${i}">
@@ -6933,24 +6877,30 @@ function renderAnalytics() {
     const hasB = !!(STATE.db.budget && STATE.db.budget[y]);
     const bMs = hasB ? computeBudgetYear(y) : null;
     const yExp = bMs ? round2(bMs.reduce((a, x) => a + x.mandatoryTotal + x.expensesTotal, 0)) : null;
-    const yNet = bMs ? round2(bMs.reduce((a, x) => a + x.netMonth, 0)) : null;
-    const yInflow = bMs ? round2(bMs.reduce((a, x) => a + x.totalInflow, 0)) : 0;
-    const yRate = (bMs && yInflow > 0) ? (yNet / yInflow * 100) : null;
+    const yEndBal = bMs ? bMs[11].endBalance : null;
     const ySnaps = allSnaps.filter(s => String(s.date).startsWith(y + '-'));
     const yLastSnap = ySnaps.length ? ySnaps[ySnaps.length - 1] : null;
     const yCap = yLastSnap ? calcSnapshotTotals(yLastSnap, accs) : null;
-    return { y, yInc, yVat, ySal, ySalPct: yInc > 0 ? (ySal / yInc * 100) : 0, yExp, yNet, yRate, yCap, yLastSnap };
+    let yDiff = null;
+    if (yCap && yLastSnap && bMs) {
+      const sm = Number(String(yLastSnap.date).slice(5, 7));
+      const bAtSnap = (sm >= 1 && sm <= 12) ? bMs[sm - 1].endBalance : yEndBal;
+      if (bAtSnap !== null && bAtSnap !== undefined) {
+        yDiff = round2((basis === 'total' ? yCap.totalNet : yCap.rub) - bAtSnap);
+      }
+    }
+    return { y, yInc, yVat, ySal, ySalPct: yInc > 0 ? (ySal / yInc * 100) : 0, yExp, yEndBal, yCap, yLastSnap, yDiff };
   }).reverse();
 
   $('mainView').innerHTML = `
     <div class="phead">
       <div>
         <div class="ptitle">${esc((getNavMeta('analytics')||{}).icon||'📈')} ${esc((getNavMeta('analytics')||{}).label||'Аналитика')} — ${esc(yr)} год</div>
-        <div class="mut" style="font-size:12px">Сопоставление доходов, расходов, остатков по итогам месяца (Бюджет) и фактических денег на руках (Накопления)</div>
+        <div class="mut" style="font-size:12px">Доходы, расходы, остаток Бюджета и фактические деньги на руках на дату снимка</div>
       </div>
       <div class="tbar">
         <select id="anYearSel" class="inp">${years.map(y => `<option value="${esc(y)}" ${y===yr?'selected':''}>${esc(y)} год</option>`).join('')}</select>
-        <div class="an-seg" title="С чем сверять динамику Бюджета">
+        <div class="an-seg" title="С чем сравнивать остаток Бюджета на дату снимка">
           <button type="button" id="anBasisRub" class="${basis==='rub'?'active':''}">₽ Рубли на руках</button>
           <button type="button" id="anBasisTot" class="${basis==='total'?'active':''}">🌐 Весь капитал</button>
         </div>
@@ -6969,29 +6919,29 @@ function renderAnalytics() {
         <div class="ksub">${hasBudget ? `Обяз. ${fmtRub(totMand)} + Повс. ${fmtRub(totEvery)} (чист. ${fmtRub(totNetExp)})` : 'Нет данных Бюджета за этот год'}</div>
       </div>
       <div class="kpi">
-        <div class="klbl">Итог по Бюджету (Σ мес.)</div>
-        <div class="kval money ${totNetBud>=0?'pos':'neg'}">${hasBudget ? ((totNetBud>=0?'+':'') + fmtRub(totNetBud)) : '—'}</div>
-        <div class="ksub">${hasBudget ? `Сбережено: ${yearSavRate!==null?yearSavRate.toFixed(1)+'%':'—'} • Остаток: ${fmtRub(yearEndBudBal)}` : 'Добавьте Бюджет за этот год'}</div>
+        <div class="klbl">Остаток Бюджета (${esc(yr)})</div>
+        <div class="kval money ${yearEndBudBal!==null && yearEndBudBal>=0?'pos':'neg'}">${yearEndBudBal !== null ? fmtRub(yearEndBudBal) : '—'}</div>
+        <div class="ksub">${hasBudget ? `Итог года (Доходы − Расходы): ${totNetBud>=0?'+':''}${fmtRub(totNetBud)}` : 'Нет данных Бюджета за этот год'}</div>
       </div>
       <div class="kpi">
         <div class="klbl">${esc(basisLabel)}</div>
         <div class="kval money ${lastHandVal!==null && lastHandVal>=0?'pos':''}">${lastHandVal !== null ? fmtRub(lastHandVal) : 'Нет снимков'}</div>
         <div class="ksub">
-          ${yearHandDelta !== null
-            ? `Δ за ${yr}: <b class="money ${yearHandDelta>=0?'pos':'neg'}">${yearHandDelta>=0?'+':''}${fmtRub(yearHandDelta)}</b>${yearReconDiff!==null?` (vs Бюдж.: ${yearReconDiff>=0?'+':''}${fmtNum(yearReconDiff)})`:''}`
-            : (lastSnapRow ? `Снимок #${lastSnapRow.snapNum} от ${fmtShortDateRu(lastSnapRow.snapDate)}` : 'Создайте снимок в «Накоплениях»')}
+          ${lastSnapRow
+            ? `Снимок #${lastSnapRow.snapNum} (${fmtShortDateRu(lastSnapRow.snapDate)})${lastSnapDiff!==null?` • Невязка: <b class="money ${lastSnapDiff>=0?'pos':'neg'}">${lastSnapDiff>=0?'+':''}${fmtRub(lastSnapDiff)}</b>`:''}`
+            : 'Создайте снимок в «Накоплениях»'}
         </div>
       </div>
     </div>
 
-    <!-- CHART 2: Reconciliation Budget End Balance vs Cash on Hand -->
+    <!-- CHART 2: Budget Balance vs Cash on Hand -->
     <div class="card">
       <div class="chead">
         <div class="ctitle">🏦 Остаток Бюджета vs Деньги на руках (${esc(yr)})</div>
         <div style="font-size:12px;display:flex;flex-wrap:wrap;gap:10px">
           <span style="color:#d97706;font-weight:700">● Остаток Бюджета</span>
           <span style="color:#10b981;font-weight:700">● Рубли на руках</span>
-          <span style="color:#3b82f6;font-weight:700">● Общий капитал (с вал.)</span>
+          <span style="color:#3b82f6;font-weight:700">● Весь капитал (с вал.)</span>
         </div>
       </div>
       <div class="sav-chart-info" id="anChart2Info"></div>
@@ -7027,11 +6977,11 @@ function renderAnalytics() {
       </div>
     </div>
 
-    <!-- MONTHLY RECONCILIATION TABLE -->
+    <!-- MONTHLY SUMMARY TABLE -->
     <div class="card">
       <div class="chead">
-        <div class="ctitle">📋 Помесячная сверка: Доходы • Расходы • Остаток Бюджета • Деньги на руках (${esc(yr)})</div>
-        <div class="mut" style="font-size:11.5px">Сверка: «${esc(basisLabel)}» − накопленный «Итог Бюджета» между снимками</div>
+        <div class="ctitle">📋 Помесячная сводка: Доходы • Расходы • Остаток Бюджета • Деньги на руках (${esc(yr)})</div>
+        <div class="mut" style="font-size:11.5px">Невязка на дату снимка = «${esc(basisLabel)}» − «Остаток Бюджета»</div>
       </div>
       <div class="twrap">
         <table class="tbl-matrix">
@@ -7041,21 +6991,20 @@ function renderAnalytics() {
               <th class="tr">Доходы (без НДС)</th>
               <th class="tr">Зарплата (Пок.+ЗП)</th>
               <th class="tr">Расходы</th>
-              <th class="tr" title="Приход Бюджета минус все расходы за этот месяц">Итог мес. (Δ Бюдж.)</th>
-              <th class="tr" title="Переходящий расчётный остаток в Бюджете на конец месяца">Остаток Бюджета</th>
+              <th class="tr" title="Доходы месяца минус все расходы за этот месяц">Итог мес.</th>
+              <th class="tr" title="Расчётный остаток в Бюджете на конец месяца">Остаток Бюджета</th>
               <th class="tr" title="Фактические рублёвые счета в последнем снимке месяца (за выч. долга)">Рубли на руках</th>
-              <th class="tr" title="Общий капитал (рубли + валюта по курсу) в последнем снимке месяца">Всего капитал</th>
-              <th class="tr" title="Фактическое изменение «${esc(basisLabel)}» к предыдущему снимку">Δ на руках</th>
-              <th class="tr" title="Разница между фактическим изменением на руках и накопленным итогом Бюджета за период между снимками">Сверка (Факт − Бюдж.)</th>
+              <th class="tr" title="Весь капитал (рубли + валюта по курсу) в последнем снимке месяца">Весь капитал</th>
+              <th class="tr" title="Прямая разница на дату снимка: «${esc(basisLabel)}» − «Остаток Бюджета»">Невязка (на дату)</th>
             </tr>
           </thead>
           <tbody>
             ${rows.map(r => {
-              const fDelta = basis === 'total' ? r.handTotalDelta : r.handRubDelta;
               const fDiff = basis === 'total' ? r.diffTotal : r.diffRub;
-              const diffTip = r.budDeltaSpan !== null
-                ? `Период от снимка ${r.prevSnapRef} (${r.spanMonths} мес.): факт Δ ${fmtRub(fDelta)} − Бюджет Δ ${fmtRub(r.budDeltaSpan)}`
-                : 'Нет предыдущего снимка или данных Бюджета для сверки';
+              const fVal = basis === 'total' ? r.handTotal : r.handRub;
+              const diffTip = (fDiff !== null && r.endBalance !== null)
+                ? `На дату снимка #${r.snapNum} (${fmtFullDateRu(r.snapDate)}): ${fmtRub(fVal)} − ${fmtRub(r.endBalance)} = ${fDiff>=0?'+':''}${fmtRub(fDiff)}`
+                : 'Нет снимка или данных Бюджета за этот месяц';
               return `<tr>
                 <td class="b">${MONTHS_RU[r.month - 1]}</td>
                 <td class="tr money" title="${r.incVat ? `Компенсация НДС отдельно: ${fmtRub(r.incVat)}` : ''}">${r.incClean ? fmtNum(r.incClean) : '<span class="mut">—</span>'}${r.incVat ? `<div class="mut" style="font-size:10px">+НДС ${fmtCompactRub(r.incVat)}</div>` : ''}</td>
@@ -7065,8 +7014,7 @@ function renderAnalytics() {
                 <td class="tr money b ${r.endBalance!==null && r.endBalance<0?'neg':''}">${r.endBalance !== null ? fmtNum(r.endBalance) : '—'}</td>
                 <td class="tr money b ${r.handRub!==null && r.handRub<0?'neg':'pos'}" title="${r.hasSnap ? `Снимок #${r.snapNum} от ${fmtFullDateRu(r.snapDate)}${r.snapCount>1?` (всего снимков в мес.: ${r.snapCount})`:''}` : ''}">${r.hasSnap ? `${fmtNum(r.handRub)}<div class="mut" style="font-size:10px;font-weight:500">${esc(fmtShortDateRu(r.snapDate))} #${r.snapNum}</div>` : '<span class="mut">—</span>'}</td>
                 <td class="tr money b">${r.hasSnap ? fmtNum(r.handTotal) : '<span class="mut">—</span>'}</td>
-                <td class="tr money ${fDelta>0?'pos':(fDelta<0?'neg':'mut')}" title="${r.prevSnapRef ? `К снимку ${r.prevSnapRef}` : ''}">${fDelta !== null ? ((fDelta>0?'+':'') + fmtNum(fDelta)) : '—'}</td>
-                <td class="tr money b ${fDiff!==null ? (Math.abs(fDiff)<5000?'pos':(fDiff<0?'neg':'')) : 'mut'}" title="${esc(diffTip)}">${fDiff !== null ? ((fDiff>0?'+':'') + fmtNum(fDiff)) : '—'}${r.spanMonths > 1 ? `<div class="mut" style="font-size:10px;font-weight:500">за ${r.spanMonths} мес.</div>` : ''}</td>
+                <td class="tr money b ${fDiff!==null ? (Math.abs(fDiff)<5000?'pos':(fDiff<0?'neg':'')) : 'mut'}" title="${esc(diffTip)}">${fDiff !== null ? ((fDiff>0?'+':'') + fmtNum(fDiff)) : '—'}</td>
               </tr>`;
             }).join('')}
             <tr style="border-top:2px solid var(--brd);background:var(--alt)">
@@ -7078,8 +7026,7 @@ function renderAnalytics() {
               <td class="tr b money">${yearEndBudBal !== null ? fmtNum(yearEndBudBal) : '—'}</td>
               <td class="tr b money pos">${lastSnapRow ? fmtNum(lastSnapRow.handRub) : '—'}</td>
               <td class="tr b money">${lastSnapRow ? fmtNum(lastSnapRow.handTotal) : '—'}</td>
-              <td class="tr b money ${yearHandDelta!==null?(yearHandDelta>=0?'pos':'neg'):'mut'}">${yearHandDelta !== null ? ((yearHandDelta>=0?'+':'') + fmtNum(yearHandDelta)) : '—'}</td>
-              <td class="tr b money ${yearReconDiff!==null?(yearReconDiff<0?'neg':'pos'):'mut'}">${yearReconDiff !== null ? ((yearReconDiff>=0?'+':'') + fmtNum(yearReconDiff)) : '—'}</td>
+              <td class="tr b money ${lastSnapDiff!==null?(lastSnapDiff<0?'neg':'pos'):'mut'}">${lastSnapDiff !== null ? ((lastSnapDiff>0?'+':'') + fmtNum(lastSnapDiff)) : '—'}</td>
             </tr>
             <tr style="background:var(--alt);border-top:1px dashed var(--brd)">
               <td class="b">Среднее / мес. (${activeMonths} м.)</td>
@@ -7087,7 +7034,7 @@ function renderAnalytics() {
               <td class="tr money b" style="color:var(--pri)">${fmtNum(totSalary / activeMonths)} <span class="mut" style="font-size:11px">(${salaryPct.toFixed(1)}%)</span></td>
               <td class="tr money">${hasBudget ? fmtNum(totExp / activeMonths) : '—'}</td>
               <td class="tr money ${totNetBud>=0?'pos':'neg'}">${hasBudget ? ((totNetBud>=0?'+':'') + fmtNum(totNetBud / activeMonths)) : '—'}</td>
-              <td colspan="5" class="mut" style="font-size:11.5px">Норма сбережений: <b>${yearSavRate !== null ? yearSavRate.toFixed(1) + '%' : '—'}</b>${totIncVat ? ` • Компенсация НДС отдельно: <b class="money">${fmtRub(totIncVat)}</b> (ср. ${fmtRub(totIncVat/activeMonths)}/мес)` : ''}</td>
+              <td colspan="4" class="mut" style="font-size:11.5px">${totIncVat ? `Компенсация НДС отдельно: <b class="money">${fmtRub(totIncVat)}</b> (ср. ${fmtRub(totIncVat/activeMonths)}/мес)` : ''}</td>
             </tr>
           </tbody>
         </table>
@@ -7155,10 +7102,10 @@ function renderAnalytics() {
               <th class="tr">Зарплата (Пок.+ЗП)</th>
               <th class="tr">Компенс. НДС</th>
               <th class="tr">Расходы (Бюдж.)</th>
-              <th class="tr">Итог Бюджета</th>
-              <th class="tr">Сбережено, %</th>
-              <th class="tr">Рубли (конец г.)</th>
+              <th class="tr">Остаток Бюджета</th>
+              <th class="tr">Рубли (посл. снимок)</th>
               <th class="tr">Весь капитал</th>
+              <th class="tr">Невязка (на дату)</th>
             </tr>
           </thead>
           <tbody>
@@ -7169,10 +7116,10 @@ function renderAnalytics() {
                 <td class="tr money" style="color:var(--pri)">${r.ySal ? `${fmtRub(r.ySal)} <span class="mut" style="font-size:11px">(${r.ySalPct.toFixed(1)}%)</span>` : '<span class="mut">—</span>'}</td>
                 <td class="tr money" style="color:var(--amb)">${r.yVat ? fmtRub(r.yVat) : '<span class="mut">—</span>'}</td>
                 <td class="tr money">${r.yExp !== null ? fmtRub(r.yExp) : '<span class="mut">—</span>'}</td>
-                <td class="tr money b ${r.yNet!==null?(r.yNet>=0?'pos':'neg'):'mut'}">${r.yNet !== null ? ((r.yNet>=0?'+':'') + fmtRub(r.yNet)) : '—'}</td>
-                <td class="tr mut">${r.yRate !== null ? r.yRate.toFixed(1) + '%' : '—'}</td>
+                <td class="tr money b ${r.yEndBal!==null?(r.yEndBal>=0?'pos':'neg'):'mut'}">${r.yEndBal !== null ? fmtRub(r.yEndBal) : '—'}</td>
                 <td class="tr money b">${r.yCap ? fmtRub(r.yCap.rub) : '<span class="mut">—</span>'}</td>
                 <td class="tr money b pos">${r.yCap ? fmtRub(r.yCap.totalNet) : '<span class="mut">—</span>'}</td>
+                <td class="tr money b ${r.yDiff!==null?(r.yDiff<0?'neg':'pos'):'mut'}">${r.yDiff !== null ? ((r.yDiff>0?'+':'') + fmtRub(r.yDiff)) : '—'}</td>
               </tr>`).join('')}
           </tbody>
         </table>
@@ -7219,13 +7166,14 @@ function renderAnalytics() {
     if (!r || !info2) return;
     document.querySelectorAll('[data-an2-idx]').forEach(g => g.classList.toggle('active', Number(g.dataset.an2Idx) === idx));
     const fDiff = basis === 'total' ? r.diffTotal : r.diffRub;
+    const fVal = basis === 'total' ? r.handTotal : r.handRub;
     info2.innerHTML = `
       <span><b>${MONTHS_RU[idx]} ${esc(yr)}</b>${r.hasSnap ? ` • снимок #${r.snapNum} (${esc(fmtFullDateRu(r.snapDate))})` : ''}</span>
       <span style="display:flex;flex-wrap:wrap;gap:6px 14px">
         ${hasBudget ? `<span>Остаток Бюджета: <b class="money" style="color:#d97706">${fmtRub(r.endBalance)}</b></span>` : ''}
         ${r.hasSnap ? `<span>Рубли на руках: <b class="money pos">${fmtRub(r.handRub)}</b></span>` : '<span class="mut">Снимка нет</span>'}
         ${r.hasSnap && r.handFx !== null ? `<span>Весь капитал: <b class="money" style="color:#3b82f6">${fmtRub(r.handTotal)}</b></span>` : ''}
-        ${fDiff !== null ? `<span>Сверка Δ: <b class="money ${fDiff>=0?'pos':'neg'}">${fDiff>=0?'+':''}${fmtRub(fDiff)}</b></span>` : ''}
+        ${fDiff !== null ? `<span title="${esc(`${fmtRub(fVal)} − ${fmtRub(r.endBalance)}`)}">Невязка: <b class="money ${fDiff>=0?'pos':'neg'}">${fDiff>=0?'+':''}${fmtRub(fDiff)}</b></span>` : ''}
       </span>`;
   };
   const defIdx2 = lastSnapRow ? (lastSnapRow.month - 1) : defIdx1;
@@ -9207,7 +9155,7 @@ function renderSettings() {
   $('mainView').innerHTML = `
     <div class="phead">
       <div>
-        <div class="ptitle">⚙️ Настройки, автономность и защита <span class="bdg bdg-b" style="vertical-align:middle">v4.15</span></div>
+        <div class="ptitle">⚙️ Настройки, автономность и защита <span class="bdg bdg-b" style="vertical-align:middle">v4.16</span></div>
         <div class="mut" style="font-size:12px">Локальная работа без интернета, облако Dropbox, экспорт Excel и смена мастер-пароля</div>
       </div>
     </div>
