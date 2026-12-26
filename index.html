@@ -485,7 +485,7 @@ tr.row-auto-locked.is-grn td:first-child{box-shadow:inset 3px 0 0 var(--grn)}
   <div class="lock-box">
     <div class="lock-top">
       <div class="lock-ico">₽</div>
-      <div><div style="font-size:20px;font-weight:800">FinVault</div><div style="font-size:12px;color:#94a3b8">Единая зашифрованная база • AES-256-GCM • v4.16</div></div>
+      <div><div style="font-size:20px;font-weight:800">FinVault</div><div style="font-size:12px;color:#94a3b8">Единая зашифрованная база • AES-256-GCM • v4.17</div></div>
     </div>
     <div id="unlockView" class="hidden">
       <div id="quickUnlockBox" class="hidden" style="margin-bottom:10px">
@@ -1555,7 +1555,7 @@ function buildExcelWorkbookXml() {
     const yObj = db.incomes[yr];
     for (const m of yObj.months) {
       for (const col of yObj.columns) {
-        const val = col.key === 'vat_comp' ? getIncomeMonthVat(yr, m.month) : (m.values[col.key] || 0);
+        const val = getIncomeCellEffectiveValue(yr, m.month, col.key);
         if (val !== 0) iRows.push([Number(yr), MONTHS_RU[m.month - 1], col.label, val, m.note || '']);
       }
     }
@@ -2125,7 +2125,7 @@ function getBudgetLinkedIncomeInfo(yr, m, rec) {
   const incTotal = getIncomeMonthTotal(yr, m, false);
   const yObj = STATE.db && STATE.db.incomes && STATE.db.incomes[String(yr)];
   const row = yObj && Array.isArray(yObj.months) ? yObj.months.find(x => x.month === m) : null;
-  const firmBuy = round2(Number((row && row.values && row.values.firm_buy) || 0));
+  const firmBuy = getIncomeMonthFirmBuyInfo(yr, m).value;
   const effMand = getEffectiveBudgetMandatory(yr, m, rec);
   const mandFuel = round2(effMand.items.filter(x => isMandatoryFuel(x)).reduce((a, x) => a + (Number(x.amount) || 0), 0));
   const mandBas = round2(effMand.items.filter(x => isMandatoryBasement(x)).reduce((a, x) => a + (Number(x.amount) || 0), 0));
@@ -2220,14 +2220,92 @@ function computeBudgetYear(yr) {
   return res;
 }
 
-function getIncomeMonthTotal(yr, m, includeVat = false) {
-  const yObj = STATE.db.incomes[String(yr)];
-  if (!yObj) return 0;
+function getIncomeMonthFirmBuyInfo(yr, m) {
+  const ym = `${yr}-${String(m).padStart(2, '0')}`;
+  const list = (STATE.db && STATE.db.firmExpenses && Array.isArray(STATE.db.firmExpenses.items))
+    ? STATE.db.firmExpenses.items : [];
+  const items = list
+    .filter(x => getFirmItemYm(x) === ym)
+    .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+  const value = round2(items.reduce((a, x) => a + (Number(x.amount) || 0), 0));
+  return { value, items };
+}
+
+function getIncomeMonthZpInfo(yr, m) {
+  const yObj = STATE.db && STATE.db.incomes && STATE.db.incomes[String(yr)];
+  const row = yObj && Array.isArray(yObj.months) ? yObj.months.find(x => x.month === m) : null;
+  const kub = getKubIncomeItemsForMonth(yr, m, 'firm_zp');
+  if (row && row.zpSplit) {
+    const manualVal = round2(Number(row.zpManual) || 0);
+    const manualFormula = row.zpManualFormula || '';
+    return {
+      kubSum: kub.sum, kubItems: kub.items,
+      manualVal, manualFormula,
+      total: round2(kub.sum + manualVal),
+      isSplitSaved: true
+    };
+  }
+  const stored = round2(Number((row && row.values && row.values.firm_zp) || 0));
+  const storedF = (row && row.formulas && row.formulas.firm_zp) || '';
+  if (kub.sum <= 0) {
+    return {
+      kubSum: 0, kubItems: [],
+      manualVal: stored, manualFormula: storedF,
+      total: stored, isSplitSaved: false
+    };
+  }
+  const rawDiff = round2(stored - kub.sum);
+  const manualVal = rawDiff > 0.005 ? rawDiff : 0;
+  let manualFormula = '';
+  if (manualVal > 0 && storedF) {
+    const terms = splitTopLevelPlusTerms(storedF);
+    if (terms && terms.length) {
+      const rem = [...terms];
+      let matchedAny = false;
+      // Try stripping individual KUB item amounts first
+      for (const ki of kub.items) {
+        const amt = round2(Number(ki.expense) || 0);
+        let idx = rem.findIndex(t => { const ev = safeEvalMath(t); return ev.ok && Math.abs(ev.value - amt) < 0.01; });
+        if (idx !== -1) { rem.splice(idx, 1); matchedAny = true; }
+      }
+      // Or stripping combined kub.sum if entered as single sum
+      if (!matchedAny) {
+        const idx = rem.findIndex(t => { const ev = safeEvalMath(t); return ev.ok && Math.abs(ev.value - kub.sum) < 0.01; });
+        if (idx !== -1) { rem.splice(idx, 1); matchedAny = true; }
+      }
+      if (matchedAny && rem.length) {
+        const joined = rem.join('+');
+        const ev = safeEvalMath(joined);
+        if (ev.ok && Math.abs(ev.value - manualVal) < 0.01) {
+          manualFormula = extractFormula(joined);
+        }
+      }
+    }
+  }
+  return {
+    kubSum: kub.sum, kubItems: kub.items,
+    manualVal, manualFormula,
+    total: round2(kub.sum + manualVal),
+    isSplitSaved: false
+  };
+}
+
+function getIncomeCellEffectiveValue(yr, m, colKey) {
+  if (colKey === 'firm_buy') return getIncomeMonthFirmBuyInfo(yr, m).value;
+  if (colKey === 'firm_zp') return getIncomeMonthZpInfo(yr, m).total;
+  if (colKey === 'vat_comp') return getIncomeMonthVatInfo(yr, m).value;
+  const yObj = STATE.db && STATE.db.incomes && STATE.db.incomes[String(yr)];
+  if (!yObj || !Array.isArray(yObj.months)) return 0;
   const row = yObj.months.find(x => x.month === m);
-  if (!row) return 0;
-  return round2(Object.entries(row.values || {}).reduce((a, [k, v]) => {
-    if (!includeVat && k === 'vat_comp') return a;
-    return a + (Number(v) || 0);
+  return round2(Number((row && row.values && row.values[colKey]) || 0));
+}
+
+function getIncomeMonthTotal(yr, m, includeVat = false) {
+  const yObj = STATE.db && STATE.db.incomes && STATE.db.incomes[String(yr)];
+  if (!yObj || !Array.isArray(yObj.columns)) return 0;
+  return round2(yObj.columns.reduce((a, c) => {
+    if (!includeVat && c.key === 'vat_comp') return a;
+    return a + getIncomeCellEffectiveValue(yr, m, c.key);
   }, 0));
 }
 
@@ -2324,12 +2402,15 @@ function getIncomeMonthVat(yr, m) {
 }
 
 function getIncomeMonthSalary(yr, m) {
-  const yObj = STATE.db.incomes[String(yr)];
-  if (!yObj) return 0;
-  const row = yObj.months.find(x => x.month === m);
-  if (!row) return 0;
-  const v = row.values || {};
-  return round2((Number(v.firm_buy) || 0) + (Number(v.firm_zp) || 0));
+  const yObj = STATE.db && STATE.db.incomes && STATE.db.incomes[String(yr)];
+  if (!yObj || !Array.isArray(yObj.columns)) return 0;
+  const hasFb = yObj.columns.some(c => c.key === 'firm_buy');
+  const hasFz = yObj.columns.some(c => c.key === 'firm_zp');
+  if (!hasFb && !hasFz) return 0;
+  return round2(
+    (hasFb ? getIncomeCellEffectiveValue(yr, m, 'firm_buy') : 0) +
+    (hasFz ? getIncomeCellEffectiveValue(yr, m, 'firm_zp') : 0)
+  );
 }
 
 function getKubAutoReturnsForMonth(yr, m) {
@@ -2982,12 +3063,18 @@ function applyDailyIncomeDelta(dateStr, target, delta, syncBudgetGeneral, addExp
     if (mRow) {
       if (!mRow.values) mRow.values = {};
       if (!mRow.formulas) mRow.formulas = {};
-      if (colKey === 'vat_comp') {
-        const baseVat = getIncomeMonthVat(yStr, mNum);
-        mRow.values.vat_comp = round2(baseVat + delta);
-        mRow.vatManual = true;
-        const nextF = appendFormulaExpr(mRow.formulas.vat_comp, baseVat, delta, delta > 0 ? addExpr : '');
-        if (nextF) mRow.formulas.vat_comp = nextF;
+      if (colKey === 'firm_buy' || colKey === 'vat_comp') {
+        // Fully automatic from parent sections («Через фирму» / «Сейф КУБ»)
+      } else if (colKey === 'firm_zp') {
+        const zpInfo = getIncomeMonthZpInfo(yStr, mNum);
+        const nextManual = Math.max(0, round2(zpInfo.manualVal + delta));
+        mRow.zpSplit = true;
+        mRow.zpManual = nextManual;
+        const nextF = appendFormulaExpr(zpInfo.manualFormula, zpInfo.manualVal, delta, delta > 0 ? addExpr : '');
+        if (nextF) mRow.zpManualFormula = nextF;
+        else delete mRow.zpManualFormula;
+        mRow.values.firm_zp = round2(zpInfo.kubSum + nextManual);
+        delete mRow.formulas.firm_zp;
       } else {
         const prev = Number(mRow.values[colKey]) || 0;
         mRow.values[colKey] = round2(prev + delta);
@@ -3045,7 +3132,9 @@ function openDayEntryModal(initialDate) {
     const yObj = ensureIncomeYearObj(yStr);
     const cols = yObj.columns || [];
     return [
-      ...cols.map(c => ({ value: 'inc:' + c.key, label: 'Доходы → ' + c.label })),
+      ...cols
+        .filter(c => c.key !== 'firm_buy' && c.key !== 'vat_comp')
+        .map(c => ({ value: 'inc:' + c.key, label: c.key === 'firm_zp' ? 'Доходы → ЗП Стройрек (ручная часть / оф. ЗП)' : ('Доходы → ' + c.label) })),
       { value: 'ret:firm', label: 'Бюджет → Возвраты Стройрек' },
       { value: 'ret:shop', label: 'Бюджет → Возвраты магазины' }
     ];
@@ -3470,15 +3559,15 @@ function getIncomeColSourceMeta(col) {
   if (k === 'firm_buy') {
     return {
       kind: 'auto',
-      badge: '⚡ из Фирмы',
-      tip: 'Автоматически пополняется из «🏢 Через фирму» (при добавлении покупки с галочкой «Добавить в Доходы») и из «📅 Ввод за дату». Вместе с «ЗП Стройрек» образует «Зарплату».'
+      badge: '🔒 авто из Фирмы',
+      tip: 'Формируется 100% автоматически из всех записей «🏢 Через фирму» за выбранный месяц (включая топливо, подвал и покупки). Только чтение — редактируется в «Через фирму». Вместе с «ЗП Стройрек» образует «Зарплату».'
     };
   }
   if (k === 'firm_zp') {
     return {
       kind: 'auto',
-      badge: '⚡ из КУБ',
-      tip: 'Пополняется из «🔐 Сейф КУБ» («ЗП Усов») и включает официальную ЗП / ручные правки. Нажмите на ячейку или «🔍 Сверка и подтяжка из КУБ» для проверки расхождений.'
+      badge: '🔒 КУБ + ✏️ ручн.',
+      tip: 'Состоит из двух независимых блоков без задвоений: ① автоматически из «🔐 Сейф КУБ» («ЗП Усов», только чтение) + ② ручная часть (официальная ЗП / премии). Итого = Блок 1 + Блок 2.'
     };
   }
   if (k === 'firm_profit') {
@@ -3507,9 +3596,9 @@ function openKubVatDeductModal(yearStr, yObj) {
   for (let mNum = 1; mNum <= 12; mNum++) {
     const kub = getKubVatItemsForMonth(yearStr, mNum);
     if (kub.sum <= 0) continue;
-    const mRow = yObj.months.find(x => x.month === mNum);
-    const curZp = round2(Number((mRow && mRow.values && mRow.values.firm_zp) || 0));
-    mData.push({ mNum, kubSum: kub.sum, count: kub.items.length, curZp, nextZp: Math.max(0, round2(curZp - kub.sum)) });
+    const zpInfo = getIncomeMonthZpInfo(yearStr, mNum);
+    const curZp = zpInfo.manualVal;
+    mData.push({ mNum, kubSum: kub.sum, count: kub.items.length, curZp, nextZp: Math.max(0, round2(curZp - kub.sum)), zpInfo });
   }
   if (!mData.length) { toast('За ' + yearStr + ' год в Сейфе КУБ нет записей «Компенсация НДС»', 'warn'); return; }
   const totalKubVat = round2(mData.reduce((a, x) => a + x.kubSum, 0));
@@ -3545,9 +3634,16 @@ function openKubVatDeductModal(yearStr, yObj) {
       let changed = 0;
       for (const x of mData) {
         if (!checkedMonths.has(x.mNum)) continue;
-        const dt = `${yearStr}-${String(x.mNum).padStart(2, '0')}-01`;
-        const res = removeFromIncomeCell(dt, 'firm_zp', x.kubSum);
-        if (res.changed) changed++;
+        const mRow = yObj.months.find(r => r.month === x.mNum);
+        if (mRow && x.curZp > 0) {
+          mRow.zpSplit = true;
+          mRow.zpManual = x.nextZp;
+          delete mRow.zpManualFormula;
+          if (!mRow.values) mRow.values = {};
+          mRow.values.firm_zp = round2(x.zpInfo.kubSum + x.nextZp);
+          if (mRow.formulas) delete mRow.formulas.firm_zp;
+          changed++;
+        }
       }
       await saveVault();
       close();
@@ -3767,20 +3863,28 @@ function renderIncomes() {
     }
   }
 
-  // Live VAT compensation & KUB ZP / Profit data per month
+  // Live auto data per month (Firm purchases, Split ZP, KUB Profit, VAT compensation)
+  const firmBuyInfoByMonth = {};
+  const zpInfoByMonth = {};
   const vatInfoByMonth = {};
-  const kubZpByMonth = {};
   const kubPrByMonth = {};
   for (let mNum = 1; mNum <= 12; mNum++) {
+    firmBuyInfoByMonth[mNum] = getIncomeMonthFirmBuyInfo(STATE.incomeYear, mNum);
+    zpInfoByMonth[mNum] = getIncomeMonthZpInfo(STATE.incomeYear, mNum);
     vatInfoByMonth[mNum] = getIncomeMonthVatInfo(STATE.incomeYear, mNum);
-    kubZpByMonth[mNum] = getKubIncomeItemsForMonth(STATE.incomeYear, mNum, 'firm_zp');
     kubPrByMonth[mNum] = getKubIncomeItemsForMonth(STATE.incomeYear, mNum, 'firm_profit');
   }
+  const getCellEffVal = (mNum, cKey) => {
+    if (cKey === 'firm_buy') return firmBuyInfoByMonth[mNum].value;
+    if (cKey === 'firm_zp') return zpInfoByMonth[mNum].total;
+    if (cKey === 'vat_comp') return vatInfoByMonth[mNum].value;
+    const mRow = yObj.months.find(x => x.month === mNum);
+    return round2(Number((mRow && mRow.values && mRow.values[cKey]) || 0));
+  };
 
-  // Year totals across all years (regular incomes without VAT compensation)
+  // Year totals across all years (regular incomes without VAT compensation, via single source of truth)
   const yearTotalsByYear = years.map(y => {
-    const o = STATE.db.incomes[y];
-    const sum = round2(o.months.reduce((a, m) => a + Object.entries(m.values || {}).reduce((s, [k, v]) => k === 'vat_comp' ? s : s + (Number(v) || 0), 0), 0));
+    const sum = round2(Array.from({ length: 12 }, (_, i) => getIncomeMonthTotal(y, i + 1, false)).reduce((a, b) => a + b, 0));
     return { year: y, sum };
   });
   const curYearObj = yearTotalsByYear.find(x => x.year === STATE.incomeYear) || { sum: 0 };
@@ -3789,11 +3893,7 @@ function renderIncomes() {
 
   const colSums = {};
   cols.forEach(c => {
-    if (c.key === 'vat_comp') {
-      colSums.vat_comp = round2(yObj.months.reduce((a, m) => a + (vatInfoByMonth[m.month] ? vatInfoByMonth[m.month].value : 0), 0));
-    } else {
-      colSums[c.key] = round2(yObj.months.reduce((a, m) => a + (Number((m.values || {})[c.key]) || 0), 0));
-    }
+    colSums[c.key] = round2(yObj.months.reduce((a, m) => a + getCellEffVal(m.month, c.key), 0));
   });
   const regTotal = curYearObj.sum;
   const vatSum = vatCol ? (colSums.vat_comp || 0) : 0;
@@ -3805,20 +3905,18 @@ function renderIncomes() {
   const sevaPct = regTotal > 0 ? (sevaSum / regTotal * 100) : 0;
   const profitSum = colSums.firm_profit || 0;
 
-  const activeRegMonths = yObj.months.filter(m => regCols.some(c => (Number((m.values || {})[c.key]) || 0) !== 0)).length;
-  const activeAnyMonths = yObj.months.filter(m => cols.some(c => (c.key === 'vat_comp' ? (vatInfoByMonth[m.month].value || 0) : (Number((m.values || {})[c.key]) || 0)) !== 0)).length;
+  const activeRegMonths = yObj.months.filter(m => regCols.some(c => getCellEffVal(m.month, c.key) !== 0)).length;
+  const activeAnyMonths = yObj.months.filter(m => cols.some(c => getCellEffVal(m.month, c.key) !== 0)).length;
   const avgMonths = activeRegMonths || activeAnyMonths || 12;
 
-  // Count monthly KUB discrepancies for ZP & Profit
+  // Count monthly KUB discrepancies for Profit (ZP, Покупки фирмы и НДС теперь авто)
   const hasZpCol = regCols.some(c => c.key === 'firm_zp');
   const hasPrCol = regCols.some(c => c.key === 'firm_profit');
-  let zpUnderMonths = 0, prMismatchMonths = 0;
+  let prMismatchMonths = 0;
   for (const m of yObj.months) {
     const vals = m.values || {};
-    if (hasZpCol && kubZpByMonth[m.month].sum > (Number(vals.firm_zp) || 0) + 0.5) zpUnderMonths++;
     if (hasPrCol && Math.abs(kubPrByMonth[m.month].sum - (Number(vals.firm_profit) || 0)) > 0.5) prMismatchMonths++;
   }
-  const totalKubWarnMonths = zpUnderMonths + prMismatchMonths;
 
   // Index dailyIncomes entries for the active year so cells can show what came from "Ввод за дату"
   const dailyMap = {};
@@ -3853,31 +3951,25 @@ function renderIncomes() {
   let reconHtml = '';
   let kubVatYear = 0;
   if (!yObj.isArchive || hasZpCol || hasPrCol) {
-    const kubZp = round2(Object.values(kubZpByMonth).reduce((a, x) => a + x.sum, 0));
+    const kubZp = round2(Object.values(zpInfoByMonth).reduce((a, x) => a + x.kubSum, 0));
+    const manZp = round2(Object.values(zpInfoByMonth).reduce((a, x) => a + x.manualVal, 0));
     const kubPr = round2(Object.values(kubPrByMonth).reduce((a, x) => a + x.sum, 0));
     kubVatYear = round2(STATE.db.kubSafe.filter(x => getKubItemYm(x).startsWith(STATE.incomeYear + '-') && isKubVatCompItem(x)).reduce((a,x)=>a+(Number(x.expense)||0),0));
-    const firmSum = round2(STATE.db.firmExpenses.items.filter(x => (x.date||'').startsWith(STATE.incomeYear)).reduce((a,x)=>a+(Number(x.amount)||0),0));
+    const firmSum = round2(Object.values(firmBuyInfoByMonth).reduce((a, x) => a + x.value, 0));
 
-    const zpDiffYr = round2(kubZp - (colSums.firm_zp || 0));
     const prDiffYr = round2(kubPr - (colSums.firm_profit || 0));
-    const zpStatus = zpUnderMonths > 0
-      ? `<span class="bdg bdg-r" style="font-size:10px">не хватает (${zpUnderMonths} м.)</span>`
-      : (Math.abs(zpDiffYr) <= 0.5 && kubZp > 0
-          ? '<span class="bdg bdg-g" style="font-size:10px">OK</span>'
-          : (kubZp > 0 && (colSums.firm_zp || 0) > kubZp + 0.5 ? '<span class="bdg" style="font-size:10px">+оф. ЗП</span>' : ''));
     const prStatus = prMismatchMonths > 0
       ? `<span class="bdg bdg-r" style="font-size:10px">≠ ${prDiffYr>0?'+':''}${fmtNum(prDiffYr)} (${prMismatchMonths} м.)</span>`
       : (kubPr > 0 || (colSums.firm_profit || 0) > 0 ? '<span class="bdg bdg-g" style="font-size:10px">OK</span>' : '');
 
     reconHtml = `<div class="card" style="background:var(--alt)">
       <div style="font-size:12.5px;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center">
-        <span class="b">🔗 Сверка за ${esc(STATE.incomeYear)} год:</span>
-        <span>Через фирму: <b class="money">${fmtRub(firmSum)}</b> (в Доходах: <b class="money">${fmtRub(colSums.firm_buy||0)}</b>)</span>
-        <span>КУБ «ЗП Усов»: <b class="money">${fmtRub(kubZp)}</b> ${zpStatus}</span>
+        <span class="b">🔗 Связи за ${esc(STATE.incomeYear)} год:</span>
+        <span>Через фирму: <b class="money">${fmtRub(firmSum)}</b> <span class="auto-lock-bdg">🔒 авто</span></span>
+        <span>ЗП Стройрек: КУБ <b class="money">${fmtRub(kubZp)}</b> <span class="auto-lock-bdg">🔒</span> + ручн. <b class="money">${fmtRub(manZp)}</b></span>
         <span>КУБ «Прибыль»: <b class="money">${fmtRub(kubPr)}</b> ${prStatus}</span>
-        <span>КУБ «Компенсация НДС»: <b class="money" style="color:var(--amb)">${fmtRub(kubVatYear)}</b> <span class="bdg bdg-g" style="font-size:10px">авто</span></span>
-        ${(hasZpCol || hasPrCol) ? `<button id="iReconKub" class="btn ${totalKubWarnMonths ? 'btn-pri' : 'btn-out'} btn-xs">🔍 Сверка ЗП / Прибыль из КУБ${totalKubWarnMonths ? ` (${totalKubWarnMonths})` : ''}</button>` : ''}
-        ${vatCol && kubVatYear > 0 && (colSums.firm_zp || 0) > 0 ? `<button id="iDeductVatZp" class="btn btn-out btn-xs" title="Если ранее суммы НДС были прибавлены к «ЗП Стройрек», их можно вычесть оттуда с предпросмотром">✂️ Вычесть НДС из ЗП</button>` : ''}
+        <span>КУБ «Компенс. НДС»: <b class="money" style="color:var(--amb)">${fmtRub(kubVatYear)}</b> <span class="auto-lock-bdg is-amb">🔒 авто</span></span>
+        ${hasPrCol && prMismatchMonths > 0 ? `<button id="iReconKub" class="btn btn-pri btn-xs">🔍 Сверка Прибыли из КУБ (${prMismatchMonths})</button>` : ''}
       </div>
     </div>`;
   }
@@ -3966,10 +4058,10 @@ function renderIncomes() {
     <div class="card">
       <div class="chead"><div class="ctitle">Помесячная таблица (${esc(STATE.incomeYear)})</div></div>
       <div class="inc-legend">
-        <span><b style="color:var(--pri)">⚡ из Фирмы / из КУБ</b> — автопополнение и ручная правка</span>
-        <span><b style="color:var(--pri)">∑ Зарплата</b> — сумма <b>Покупки Стройрек + ЗП Стройрек</b> (среднее и % вместе)</span>
-        <span><b style="color:var(--amb)">⚡ Компенсация НДС</b> — авто из Сейфа КУБ (отдельно от 100%)</span>
-        <span><span class="inc-dot" style="margin:0 4px 0 0"></span>в Сейфе КУБ больше (клик по ячейке для подтяжки)</span>
+        <span><span class="auto-lock-bdg">🔒 авто из Фирмы</span> <b>Покупки Стройрек</b> — 100% авто (все позиции «Через фирму»)</span>
+        <span><b style="color:var(--pri)">🔒 КУБ + ✏️ ручн.</b> <b>ЗП Стройрек</b> — блок КУБ (авто) + блок ручной (оф. ЗП), без задвоений</span>
+        <span><b style="color:var(--pri)">∑ Зарплата</b> — Покупки Стройрек + ЗП Стройрек</span>
+        <span><span class="auto-lock-bdg is-amb">🔒 авто из КУБ</span> <b>Компенсация НДС</b> — отдельно от 100%</span>
       </div>
       <div class="twrap">
         <table class="tbl-matrix">
@@ -3994,15 +4086,35 @@ function renderIncomes() {
           </thead>
           <tbody>
             ${yObj.months.map(m => {
-              const vals = m.values || {};
-              const mSal = hasSalaryPair ? round2((Number(vals.firm_buy) || 0) + (Number(vals.firm_zp) || 0)) : 0;
-              const mSeva = round2(regCols.filter(c => c.group === 'seva').reduce((a, c) => a + (Number(vals[c.key]) || 0), 0));
-              const mReg = round2(regCols.reduce((a, c) => a + (Number(vals[c.key]) || 0), 0));
+              const mFb = firmBuyInfoByMonth[m.month];
+              const mZp = zpInfoByMonth[m.month];
+              const mSal = hasSalaryPair ? round2(mFb.value + mZp.total) : 0;
+              const mSeva = round2(regCols.filter(c => c.group === 'seva').reduce((a, c) => a + getCellEffVal(m.month, c.key), 0));
+              const mReg = round2(regCols.reduce((a, c) => a + getCellEffVal(m.month, c.key), 0));
               const mVatInfo = vatCol ? vatInfoByMonth[m.month] : null;
               const mVat = mVatInfo ? mVatInfo.value : 0;
               const mGrand = round2(mReg + mVat);
 
               const renderEditableCell = (c, extraCls = '') => {
+                if (c.key === 'firm_buy') {
+                  const v = mFb.value;
+                  const tipParts = ['🔒 Только чтение — 100% авто из «Через фирму»'];
+                  if (mFb.items.length) {
+                    tipParts.push(mFb.items.map(fi => `${fi.date} ${fi.agent || fi.type}: ${fmtNum(fi.amount)}`).join('; '));
+                  } else {
+                    tipParts.push('За этот месяц записей в «Через фирму» нет');
+                  }
+                  return `<td class="tr money ${extraCls}"><span class="auto-lock-cell" title="${esc(tipParts.join(' • '))}" data-im="${m.month}" data-ik="firm_buy" style="${v?'color:var(--pri);font-weight:600':''}">${v ? `<span style="font-size:10px;opacity:.75">🔒</span>${fmtNum(v)}` : '<span class="mut">—</span>'}</span></td>`;
+                }
+                if (c.key === 'firm_zp') {
+                  const v = mZp.total;
+                  const tipParts = [
+                    `Итого ЗП Стройрек = ${fmtRub(v)}`,
+                    `🔒 Авто из «Сейф КУБ»: ${fmtRub(mZp.kubSum)} (${mZp.kubItems.length} оп.)`,
+                    `✏️ Ручная часть (оф. ЗП): ${fmtRub(mZp.manualVal)}${mZp.manualFormula ? ' (=' + mZp.manualFormula + ')' : ''}`
+                  ];
+                  return `<td class="tr money ${extraCls}"><span class="cedit" title="${esc(tipParts.join(' • '))}" data-im="${m.month}" data-ik="firm_zp">${v ? fmtNum(v) : '<span class="mut">—</span>'}${mZp.kubSum > 0 && mZp.manualVal > 0 ? `<div class="mut" style="font-size:9.5px;line-height:1.1">🔒${fmtCompactRub(mZp.kubSum)}+${fmtCompactRub(mZp.manualVal)}</div>` : (mZp.kubSum > 0 ? `<div class="mut" style="font-size:9.5px;line-height:1.1">🔒КУБ</div>` : '')}</span></td>`;
+                }
                 if (c.key === 'vat_comp' && mVatInfo) {
                   const v = mVatInfo.value;
                   const tipParts = ['🔒 Только чтение — автоматически подтягивается из «Сейф КУБ»'];
@@ -4013,26 +4125,24 @@ function renderIncomes() {
                   }
                   return `<td class="tr money ${extraCls}"><span class="auto-lock-cell" title="${esc(tipParts.join(' • '))}" data-im="${m.month}" data-ik="vat_comp" style="${v?'color:var(--amb);font-weight:700':''}">${v ? `<span style="font-size:10px;opacity:.75">🔒</span>${fmtNum(v)}` : '<span class="mut">—</span>'}</span></td>`;
                 }
-                const v = Number(vals[c.key]) || 0;
+                const v = getCellEffVal(m.month, c.key);
                 const f = m.formulas && m.formulas[c.key];
                 const dList = dailyMap[`${m.month}:${c.key}`] || [];
                 const sm = getIncomeColSourceMeta(c);
                 const tipParts = [];
                 let kubDot = '';
 
-                if (c.key === 'firm_zp' || c.key === 'firm_profit') {
-                  const kObj = c.key === 'firm_profit' ? kubPrByMonth[m.month] : kubZpByMonth[m.month];
+                if (c.key === 'firm_profit') {
+                  const kObj = kubPrByMonth[m.month];
                   const kDiff = round2(kObj.sum - v);
                   if (kDiff > 0.5) {
                     kubDot = '<span class="inc-dot" title="В Сейфе КУБ больше, чем в Доходах"></span>';
                     tipParts.push(`⚠️ В Сейфе КУБ: ${fmtRub(kObj.sum)} (больше на +${fmtRub(kDiff)}) — нажмите для подтяжки`);
-                  } else if (c.key === 'firm_profit' && kDiff < -0.5) {
+                  } else if (kDiff < -0.5) {
                     kubDot = '<span class="inc-dot-amb" title="В Доходах больше, чем в Сейфе КУБ"></span>';
                     tipParts.push(`⚠️ В Сейфе КУБ: ${fmtRub(kObj.sum)} (в Доходах больше на ${fmtRub(Math.abs(kDiff))})`);
                   } else if (kObj.sum > 0 && Math.abs(kDiff) <= 0.5) {
                     tipParts.push(`✓ Совпадает с Сейфом КУБ (${fmtRub(kObj.sum)})`);
-                  } else if (c.key === 'firm_zp' && kObj.sum > 0 && v > kObj.sum + 0.5) {
-                    tipParts.push(`Сейф КУБ: ${fmtRub(kObj.sum)} • сверх КУБ (оф. ЗП / ручн.): +${fmtRub(round2(v - kObj.sum))}`);
                   }
                 }
 
@@ -4047,7 +4157,7 @@ function renderIncomes() {
                 <td class="b">${MONTHS_RU[m.month - 1]}</td>
                 ${displayCols.map(dc => {
                   if (dc.type === 'salary') {
-                    return `<td class="tr b money col-calc-sal" style="color:var(--pri)" title="Авторасчёт: Покупки Стройрек (${fmtNum(vals.firm_buy||0)}) + ЗП Стройрек (${fmtNum(vals.firm_zp||0)})">${mSal ? fmtNum(mSal) : '<span class="mut">—</span>'}</td>`;
+                    return `<td class="tr b money col-calc-sal" style="color:var(--pri)" title="Авторасчёт: Покупки Стройрек (${fmtNum(mFb.value)}) + ЗП Стройрек (${fmtNum(mZp.total)})">${mSal ? fmtNum(mSal) : '<span class="mut">—</span>'}</td>`;
                   }
                   return renderEditableCell(dc.col);
                 }).join('')}
@@ -4108,10 +4218,8 @@ function renderIncomes() {
   $('iYearSel').onchange = (e) => { STATE.incomeYear = e.target.value; renderIncomes(); };
   if ($('iDayEntry')) $('iDayEntry').onclick = () => openDayEntryModal(null);
   if ($('iReconKub')) $('iReconKub').onclick = () => {
-    const startTab = (prMismatchMonths > 0 && zpUnderMonths === 0) ? 'firm_profit' : 'firm_zp';
-    openKubIncomeReconModal(STATE.incomeYear, yObj, startTab);
+    openKubIncomeReconModal(STATE.incomeYear, yObj, 'firm_profit');
   };
-  if ($('iDeductVatZp')) $('iDeductVatZp').onclick = () => openKubVatDeductModal(STATE.incomeYear, yObj);
   $('iAddYear').onclick = async () => {
     const nextY = String(Math.max(...years.map(Number)) + 1);
     const incCols = createDefaultIncomeCols();
@@ -4171,27 +4279,141 @@ function renderIncomes() {
       return;
     }
 
-    const curVal = round2(Number((mRow.values && mRow.values[key]) || 0));
+    if (key === 'firm_buy') {
+      const fbInfo = firmBuyInfoByMonth[mNum];
+      openModal(`${MONTHS_RU[mNum-1]} ${STATE.incomeYear} — Покупки Стройрек (авто)`, `
+        <div class="lstat" style="margin-top:0;margin-bottom:10px;background:var(--pris);color:var(--txt);border-color:rgba(37,99,235,.4)">
+          <span class="auto-lock-bdg">🔒 авто из «Через фирму»</span>
+          <div style="margin-top:5px">Столбец формируется <b>полностью автоматически</b> из всех записей раздела «🏢 Через фирму» за этот месяц (включая топливо, аренду подвала и прочие покупки). Если какой-то позиции нет — добавьте её в «Через фирму».</div>
+        </div>
+        <div style="margin-bottom:10px;padding:9px 11px;border-radius:9px;background:var(--alt);border:1px solid var(--brd);font-size:12.5px">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px;flex-wrap:wrap">
+            <span class="b">🏢 Позиции в «Через фирму» (${fbInfo.items.length} шт.):</span>
+            <span class="b money" style="color:var(--pri);font-size:14px">${fmtRub(fbInfo.value)}</span>
+          </div>
+          ${fbInfo.items.length
+            ? fbInfo.items.map(fi => `<div style="display:flex;justify-content:space-between;gap:8px;padding:3px 0;border-top:1px dashed var(--brd)"><span>${esc(fi.date)} — <b>${esc(fi.agent || fi.type)}</b> <span class="bdg" style="font-size:10px">${esc(fi.type || 'счёт')}</span>${fi.formula ? ` <span class="mut" style="font-size:11px">(=${esc(fi.formula)})</span>` : ''}</span><span class="money b">${fmtRub(fi.amount)}</span></div>`).join('')
+            : '<div class="mut">За этот месяц записей в «Через фирму» нет.</div>'}
+        </div>
+        <div class="mfoot">
+          <button type="button" id="icGoFirmM" class="btn btn-pri">↗ Открыть «Через фирму»</button>
+          <button type="button" id="icFbClose" class="btn btn-out">Закрыть</button>
+        </div>
+      `, (close) => {
+        $('icFbClose').onclick = close;
+        $('icGoFirmM').onclick = () => {
+          close();
+          STATE.firmYear = STATE.incomeYear;
+          STATE.firmMonth = String(mNum);
+          switchTab('firm');
+        };
+      });
+      return;
+    }
+
+    if (key === 'firm_zp') {
+      const zpInfo = zpInfoByMonth[mNum];
+      const dList = dailyMap[`${mNum}:firm_zp`] || [];
+      openModal(`${MONTHS_RU[mNum-1]} ${STATE.incomeYear} — ЗП Стройрек`, `
+        <div style="margin-bottom:11px;padding:10px 11px;border-radius:10px;background:rgba(37,99,235,.07);border:1px dashed rgba(37,99,235,.42);font-size:12.5px">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:5px;flex-wrap:wrap">
+            <span class="b">1. <span class="auto-lock-bdg">🔒 авто из «Сейф КУБ»</span> (${zpInfo.kubItems.length} оп.)</span>
+            <div style="display:flex;align-items:center;gap:6px">
+              <span class="money b" style="color:var(--pri);font-size:14px">${fmtRub(zpInfo.kubSum)}</span>
+              <button type="button" id="icGoKubZp" class="btn btn-xs btn-out" title="Редактируется в родительском разделе «Сейф КУБ»">↗ КУБ</button>
+            </div>
+          </div>
+          ${zpInfo.kubItems.length
+            ? zpInfo.kubItems.map(k => `<div style="display:flex;justify-content:space-between;gap:8px;padding:2px 0;font-size:12px"><span>${esc(k.date)} — ${esc(k.desc || k.category)}</span><span class="money b">${fmtRub(k.expense)}</span></div>`).join('')
+            : '<div class="mut" style="font-size:12px">За этот месяц выплат «ЗП Усов» в Сейфе КУБ нет</div>'}
+          <div class="mut" style="font-size:11px;margin-top:5px">Недоступно для редактирования здесь — подтягивается автоматически, в ручное поле ниже его вписывать НЕ нужно.</div>
+        </div>
+
+        <div style="margin-bottom:10px;padding:10px 11px;border-radius:10px;background:var(--alt);border:1px solid var(--brd)">
+          <div class="fld" style="margin-bottom:0">
+            <label>2. ✏️ Ручная часть — официальная ЗП / премии (БЕЗ суммы из КУБ, можно формулой, напр. 9262+5568)</label>
+            <input id="icZpMan" class="inp" value="${esc(zpInfo.manualFormula || (zpInfo.manualVal || ''))}" placeholder="0">
+            <div id="icZpManHint" class="chint"></div>
+          </div>
+        </div>
+
+        ${dList.length ? `
+          <div style="margin-bottom:10px;padding:8px 10px;border-radius:8px;background:var(--pris);font-size:12px">
+            <div class="b" style="margin-bottom:4px">📅 Внесено через «Ввод за дату» (${dList.length} зап.):</div>
+            ${dList.map(d => `<div style="display:flex;justify-content:space-between;gap:8px"><span>${esc(d.date)}${d.desc?' — '+esc(d.desc):''}</span><span class="money b">${fmtRub(d.amount)}</span></div>`).join('')}
+          </div>` : ''}
+
+        <div class="card" style="background:var(--pris);border-color:rgba(37,99,235,.32);padding:9px 12px;margin-bottom:0">
+          <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap">
+            <span class="b" style="font-size:13px">Итого «ЗП Стройрек» (Блок 1 + Блок 2):</span>
+            <span id="icZpTotVal" class="money b" style="font-size:16px;color:var(--pri)">${fmtRub(zpInfo.total)}</span>
+          </div>
+          <div id="icZpTotSub" class="mut" style="font-size:11.5px;margin-top:2px"></div>
+        </div>
+
+        <div class="mfoot">
+          <button type="button" id="icZpCancel" class="btn btn-out">Отмена</button>
+          <button id="icZpSave" class="btn btn-pri">Сохранить ручную часть</button>
+        </div>
+      `, (close) => {
+        const updZpPreview = () => {
+          const raw = $('icZpMan').value.trim();
+          const r = safeEvalMath(raw);
+          if (!r.ok || r.value < 0) {
+            $('icZpManHint').textContent = 'Ошибка в выражении';
+            $('icZpTotVal').textContent = '—';
+            $('icZpTotSub').textContent = '';
+            return;
+          }
+          $('icZpManHint').textContent = raw ? ('= ' + fmtRub(r.value)) : '= 0,00 ₽';
+          const tot = round2(zpInfo.kubSum + r.value);
+          $('icZpTotVal').textContent = fmtRub(tot);
+          $('icZpTotSub').textContent = `КУБ ${fmtRub(zpInfo.kubSum)} + ручная часть ${fmtRub(r.value)} (без задвоений)`;
+        };
+        $('icZpMan').addEventListener('input', updZpPreview);
+        updZpPreview();
+        $('icZpCancel').onclick = close;
+        $('icGoKubZp').onclick = () => {
+          close();
+          STATE.kubYear = STATE.incomeYear;
+          STATE.kubMonth = String(mNum);
+          STATE.kubCat = 'ЗП Усов';
+          switchTab('kub');
+        };
+        $('icZpMan').focus();
+        $('icZpSave').onclick = async () => {
+          const raw = $('icZpMan').value.trim();
+          const r = safeEvalMath(raw);
+          if (!r.ok || r.value < 0) { toast('Укажите корректную сумму (≥ 0)', 'err'); return; }
+          mRow.zpSplit = true;
+          mRow.zpManual = r.value;
+          const fExpr = extractFormula(raw);
+          if (fExpr) mRow.zpManualFormula = fExpr;
+          else delete mRow.zpManualFormula;
+          if (!mRow.values) mRow.values = {};
+          mRow.values.firm_zp = round2(zpInfo.kubSum + r.value);
+          if (mRow.formulas) delete mRow.formulas.firm_zp;
+          await saveVault(); close(); renderIncomes(); toast('Ручная часть «ЗП Стройрек» сохранена');
+        };
+      });
+      return;
+    }
+
+    const curVal = getCellEffVal(mNum, key);
     const curF = (mRow.formulas && mRow.formulas[key]) || '';
     const dList = dailyMap[`${mNum}:${key}`] || [];
-    const isKubLinkedCol = key === 'firm_zp' || key === 'firm_profit';
-    const isFirmBuyCol = key === 'firm_buy';
-    const firmYm = `${STATE.incomeYear}-${String(mNum).padStart(2, '0')}`;
-    const firmMonthItems = isFirmBuyCol
-      ? ((STATE.db.firmExpenses && STATE.db.firmExpenses.items) || []).filter(x => getFirmItemYm(x) === firmYm).sort((a,b)=>String(a.date||'').localeCompare(String(b.date||'')))
-      : [];
-    const firmMonthSum = isFirmBuyCol ? round2(firmMonthItems.reduce((a, x) => a + (Number(x.amount) || 0), 0)) : 0;
-    const kubMonth = isKubLinkedCol ? (key === 'firm_profit' ? kubPrByMonth[mNum] : kubZpByMonth[mNum]) : null;
+    const isKubProfitCol = key === 'firm_profit';
+    const kubMonth = isKubProfitCol ? kubPrByMonth[mNum] : null;
     const kubDiff = kubMonth ? round2(kubMonth.sum - curVal) : 0;
 
     openModal(`${MONTHS_RU[mNum-1]} ${STATE.incomeYear} — ${col.label}`, `
       <div class="lstat" style="margin-top:0;margin-bottom:10px;background:var(--alt);color:var(--txt);border-color:var(--brd)">
         <b>Источник (${sm.badge}):</b> ${esc(sm.tip)}
       </div>
-      ${isKubLinkedCol ? `
+      ${isKubProfitCol ? `
         <div style="margin-bottom:10px;padding:8px 10px;border-radius:8px;background:${kubDiff>0.5?'var(--reds)':'var(--alt)'};border:1px solid ${kubDiff>0.5?'rgba(220,38,38,.35)':'var(--brd)'};font-size:12px">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;flex-wrap:wrap">
-            <span class="b">🔐 В «Сейф КУБ» (${key==='firm_profit'?'Прибыль Усов':'ЗП Усов'}): <span class="money">${fmtRub(kubMonth.sum)}</span> (${kubMonth.items.length} оп.)</span>
+            <span class="b">🔐 В «Сейф КУБ» (Прибыль Усов): <span class="money">${fmtRub(kubMonth.sum)}</span> (${kubMonth.items.length} оп.)</span>
             ${kubDiff > 0.5
               ? `<span class="bdg bdg-r">не хватает +${fmtNum(kubDiff)}</span>`
               : (Math.abs(kubDiff) <= 0.5 && kubMonth.sum > 0
@@ -4204,19 +4426,8 @@ function renderIncomes() {
           ${kubMonth.sum > 0 ? `
             <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:7px">
               <button type="button" id="icKubReplace" class="btn btn-pri btn-xs">📥 Подставить из КУБ (${fmtNum(kubMonth.sum)})</button>
-              ${curVal > 0 ? `<button type="button" id="icKubAdd" class="btn btn-out btn-xs">＋ Прибавить из КУБ (+${fmtNum(kubMonth.sum)})</button>` : ''}
               ${kubDiff > 0.5 && curVal > 0 ? `<button type="button" id="icKubDiff" class="btn btn-ok btn-xs">＋ Дописать разницу (+${fmtNum(kubDiff)})</button>` : ''}
             </div>` : ''}
-        </div>` : ''}
-      ${isFirmBuyCol ? `
-        <div style="margin-bottom:10px;padding:8px 10px;border-radius:8px;background:rgba(37,99,235,.07);border:1px dashed rgba(37,99,235,.4);font-size:12px">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;flex-wrap:wrap">
-            <span class="b"><span class="auto-lock-bdg">🔒 из «Через фирму»</span> <span class="money" style="margin-left:4px">${fmtRub(firmMonthSum)}</span> (${firmMonthItems.length} шт.)</span>
-            <button type="button" id="icGoFirmM" class="btn btn-xs btn-out">↗ Через фирму</button>
-          </div>
-          ${firmMonthItems.length
-            ? firmMonthItems.map(fi => `<div style="display:flex;justify-content:space-between;gap:8px"><span>${esc(fi.date)} — ${esc(fi.agent || fi.type)}</span><span class="money b">${fmtRub(fi.amount)}</span></div>`).join('')
-            : '<div class="mut">За этот месяц покупок в «Через фирму» нет</div>'}
         </div>` : ''}
       ${dList.length ? `
         <div style="margin-bottom:10px;padding:8px 10px;border-radius:8px;background:var(--pris);font-size:12px">
@@ -4229,7 +4440,7 @@ function renderIncomes() {
         <div id="icHint" class="chint"></div>
       </div>
       <div class="mfoot">
-        ${isKubLinkedCol ? `<button type="button" id="icOpenFullRecon" class="btn btn-out">🔍 Сверка за год</button>` : ''}
+        ${isKubProfitCol ? `<button type="button" id="icOpenFullRecon" class="btn btn-out">🔍 Сверка за год</button>` : ''}
         <button id="icSave" class="btn btn-pri">Сохранить</button>
       </div>
     `, (close) => {
@@ -4240,20 +4451,9 @@ function renderIncomes() {
         $('icVal').focus();
       };
       if ($('icKubReplace')) $('icKubReplace').onclick = () => setValAndFire(kubMonth.formula || String(kubMonth.sum));
-      if ($('icKubAdd')) $('icKubAdd').onclick = () => {
-        const curRaw = $('icVal').value.trim().replace(/^=/, '');
-        const part = kubMonth.formula || String(kubMonth.sum);
-        setValAndFire(curRaw ? `${curRaw}+${part}` : part);
-      };
       if ($('icKubDiff')) $('icKubDiff').onclick = () => {
         const curRaw = $('icVal').value.trim().replace(/^=/, '');
         setValAndFire(curRaw ? `${curRaw}+${kubDiff}` : String(kubDiff));
-      };
-      if ($('icGoFirmM')) $('icGoFirmM').onclick = () => {
-        close();
-        STATE.firmYear = STATE.incomeYear;
-        STATE.firmMonth = String(mNum);
-        switchTab('firm');
       };
       if ($('icOpenFullRecon')) $('icOpenFullRecon').onclick = () => {
         close();
@@ -4456,14 +4656,14 @@ function removeFromBudgetFirmReturn(dateStr, amount, removeFormulaStr = '') {
 
 function getKubDefaultIncomeCol(category) {
   if (category === 'Прибыль Усов') return 'firm_profit';
-  if (category === 'ЗП Усов') return 'firm_zp';
+  // ЗП Усов & Компенсация НДС pull live automatically into «Доходы» without mutating manual values
   return null;
 }
 
 function getKubIncomeLink(item) {
   if (!item) return null;
   if (item.linkedIncomeCol === null) return null;
-  if (typeof item.linkedIncomeCol === 'string' && item.linkedIncomeCol && item.linkedIncomeCol !== 'vat_comp') {
+  if (typeof item.linkedIncomeCol === 'string' && item.linkedIncomeCol && item.linkedIncomeCol !== 'vat_comp' && item.linkedIncomeCol !== 'firm_zp') {
     const amt = round2(Number(item.linkedIncomeAmt != null ? item.linkedIncomeAmt : item.expense) || 0);
     if (amt <= 0) return null;
     return { col: item.linkedIncomeCol, amount: amt, date: item.linkedIncomeDate || item.date, explicit: true };
@@ -5031,7 +5231,8 @@ function openKubModal(item) {
     <label class="chk"><input type="checkbox" id="kmRec" ${item && item.reconciled?'checked':''}> Пометка взаимозачёта (*)</label>
     ${!item ? `
       <div id="kmLinks" style="margin-top:8px">
-        <div class="lstat hidden" id="kmVatAutoNote" style="margin:0 0 6px;background:var(--ambs);color:var(--txt);border-color:rgba(217,119,6,.35)">⚡ Сумма «Компенсация НДС» автоматически отобразится в «Доходы → Компенсация НДС» (отдельно от ЗП)</div>
+        <div class="lstat hidden" id="kmZpAutoNote" style="margin:0 0 6px;background:var(--pris);color:var(--txt);border-color:rgba(37,99,235,.35)">🔒 Сумма «ЗП Усов» автоматически отобразится в «Доходы → ЗП Стройрек» (блок КУБ Сейф, без задвоений)</div>
+        <div class="lstat hidden" id="kmVatAutoNote" style="margin:0 0 6px;background:var(--ambs);color:var(--txt);border-color:rgba(217,119,6,.35)">🔒 Сумма «Компенсация НДС» автоматически отобразится в «Доходы → Компенсация НДС» (отдельно от ЗП)</div>
         <label class="chk hidden" id="kmLinkIncWrap"><input type="checkbox" id="kmLinkInc" checked> <span id="kmLinkIncLbl">Автоматически добавить в «Доходы»</span></label>
         <label class="chk hidden" id="kmLinkVatWrap"><input type="checkbox" id="kmLinkVat" checked> Списать все открытые НДС-позиции в «Через фирму»</label>
         <label class="chk hidden" id="kmLinkBudWrap"><input type="checkbox" id="kmLinkBud"> Прибавить к «Возвраты Стройрек» в Бюджете</label>
@@ -5051,7 +5252,9 @@ function openKubModal(item) {
       const newIncCol = (dir === 'expense') ? getKubDefaultIncomeCol(cat) : null;
       const isBudCat = (dir === 'expense' && (cat === 'Авто / поездки' || cat === 'Расходы / прочее' || cat === 'Командировка'));
       if (!item) {
+        const isZpCat = (dir === 'expense' && cat === 'ЗП Усов');
         const isVatCat = (dir === 'expense' && cat === 'Компенсация НДС');
+        if ($('kmZpAutoNote')) $('kmZpAutoNote').classList.toggle('hidden', !isZpCat);
         if ($('kmVatAutoNote')) $('kmVatAutoNote').classList.toggle('hidden', !isVatCat);
         $('kmLinkIncWrap').classList.toggle('hidden', !newIncCol);
         if (newIncCol && $('kmLinkIncLbl')) {
@@ -5626,7 +5829,7 @@ function openFirmDuplicateModal(rows) {
       <input id="fdDateVal" type="date" class="inp" value="${todayIso()}">
     </div>
     <label class="chk"><input type="checkbox" id="fdResetOff" checked> Сбросить отметку «Списан» у копий</label>
-    <label class="chk"><input type="checkbox" id="fdToInc"> Добавить суммы копий в «Доходы» → Покупки Стройрек</label>
+    <div class="lstat" style="margin-top:6px;margin-bottom:0;background:var(--pris);color:var(--txt);border-color:rgba(37,99,235,.32)">🔒 Копии автоматически учтутся в «Доходы → Покупки Стройрек»</div>
     <div class="mfoot">
       <button type="button" id="fdCancel" class="btn btn-out">Отмена</button>
       <button type="button" id="fdRun" class="btn btn-pri">📑 Создать копии (${rows.length})</button>
@@ -5640,7 +5843,6 @@ function openFirmDuplicateModal(rows) {
       const keepDate = $('fdDateMode').value === 'keep';
       const customDate = $('fdDateVal').value || todayIso();
       const resetOff = $('fdResetOff').checked;
-      const toInc = $('fdToInc').checked;
       const copies = rows.map(src => {
         const dt = keepDate ? (src.date || todayIso()) : customDate;
         const copyObj = {
@@ -5654,7 +5856,6 @@ function openFirmDuplicateModal(rows) {
           type: src.type || 'счёт',
           writtenOff: resetOff ? false : !!src.writtenOff
         };
-        if (toInc && copyObj.amount) addToIncomeCell(dt, 'firm_buy', copyObj.amount, copyObj.formula || String(copyObj.amount));
         return copyObj;
       });
       STATE.db.firmExpenses.items.unshift(...copies);
@@ -5701,7 +5902,7 @@ function openFirmModal(item, copyFrom = null) {
     <label class="chk"><input type="checkbox" id="fmOff" ${item && item.writtenOff?'checked':''}> Уже списан (компенсация получена)</label>
     ${!item ? `
       <div style="margin-top:8px">
-        <label class="chk"><input type="checkbox" id="fmToInc" checked> Добавить в «Доходы» → Покупки Стройрек</label>
+        <div class="lstat" style="margin:0 0 6px;background:var(--pris);color:var(--txt);border-color:rgba(37,99,235,.32)">🔒 Автоматически отразится в «Доходы → Покупки Стройрек» (без дублей)</div>
         <label class="chk"><input type="checkbox" id="fmToCar"> Также добавить в «Авто (KIA Sorento)»</label>
       </div>
     ` : ''}
@@ -5739,7 +5940,6 @@ function openFirmModal(item, copyFrom = null) {
       if (item) Object.assign(item, obj);
       else {
         STATE.db.firmExpenses.items.unshift(obj);
-        if ($('fmToInc').checked) addToIncomeCell(dt, 'firm_buy', r.value, formula || String(r.value));
         if ($('fmToCar').checked) {
           STATE.db.carExpenses.unshift({
             id: genId('car'), date: dt, amount: r.value, purpose: agent || 'топливо',
@@ -6822,7 +7022,7 @@ function renderAnalytics() {
   if (yIncObj) {
     const iCols = yIncObj.columns || [];
     const hasSal = iCols.some(c => c.key === 'firm_buy') && iCols.some(c => c.key === 'firm_zp');
-    const cSum = (key) => round2(yIncObj.months.reduce((a, m) => a + (Number((m.values || {})[key]) || 0), 0));
+    const cSum = (key) => round2(yIncObj.months.reduce((a, m) => a + getIncomeCellEffectiveValue(yr, m.month, key), 0));
     if (hasSal) {
       const fb = cSum('firm_buy'), fz = cSum('firm_zp'), sal = round2(fb + fz);
       if (sal !== 0) incBreakdown.push({
@@ -9155,7 +9355,7 @@ function renderSettings() {
   $('mainView').innerHTML = `
     <div class="phead">
       <div>
-        <div class="ptitle">⚙️ Настройки, автономность и защита <span class="bdg bdg-b" style="vertical-align:middle">v4.16</span></div>
+        <div class="ptitle">⚙️ Настройки, автономность и защита <span class="bdg bdg-b" style="vertical-align:middle">v4.17</span></div>
         <div class="mut" style="font-size:12px">Локальная работа без интернета, облако Dropbox, экспорт Excel и смена мастер-пароля</div>
       </div>
     </div>
