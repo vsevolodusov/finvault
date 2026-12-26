@@ -485,7 +485,7 @@ tr.row-auto-locked.is-grn td:first-child{box-shadow:inset 3px 0 0 var(--grn)}
   <div class="lock-box">
     <div class="lock-top">
       <div class="lock-ico">₽</div>
-      <div><div style="font-size:20px;font-weight:800">FinVault</div><div style="font-size:12px;color:#94a3b8">Единая зашифрованная база • AES-256-GCM • v4.17</div></div>
+      <div><div style="font-size:20px;font-weight:800">FinVault</div><div style="font-size:12px;color:#94a3b8">Единая зашифрованная база • AES-256-GCM • v4.18</div></div>
     </div>
     <div id="unlockView" class="hidden">
       <div id="quickUnlockBox" class="hidden" style="margin-bottom:10px">
@@ -599,14 +599,14 @@ const BUILTIN_DEFAULTS = [
 function createDefaultIncomeCols() {
   return [
     { key: 'firm_buy', label: 'Покупки Стройрек', group: 'seva' },
+    { key: 'vat_comp', label: 'Компенсация НДС', group: 'seva' },
     { key: 'firm_zp', label: 'ЗП Стройрек', group: 'seva' },
     { key: 'firm_profit', label: 'Прибыль Стройрек', group: 'seva' },
     { key: 'other', label: 'Прочее', group: 'other' },
     { key: 'tasya', label: 'Тася', group: 'family' },
     { key: 'kids_soc', label: 'Детям Соц', group: 'family' },
     { key: 'kids_rel', label: 'Детям родств', group: 'family' },
-    { key: 'parents', label: 'Родители', group: 'family' },
-    { key: 'vat_comp', label: 'Компенсация НДС', group: 'vat' }
+    { key: 'parents', label: 'Родители', group: 'family' }
   ];
 }
 
@@ -1604,13 +1604,13 @@ function buildExcelWorkbookXml() {
   pushBuiltin('firm', 'Через_фирму', fRows);
   pushBuiltin('car', 'KIA_Sorento', cRows);
   pushBuiltin('savings', 'Накопления', sRows);
-  const aRows = [['Год','Месяц','Доходы (без НДС)','Зарплата (Пок.+ЗП)','Компенс. НДС','Расходы (Бюджет)','Итог мес.','Остаток Бюджета','Рубли на руках','Всего капитал (с вал.)','Невязка (Рубли − Бюджет)']];
+  const aRows = [['Год','Месяц','Все доходы','Зарплата (Пок.+ЗП)','Компенс. НДС (в т.ч.)','Расходы (Бюджет)','Итог мес.','Остаток Бюджета','Рубли на руках','Всего капитал (с вал.)','Невязка (Рубли − Бюджет)']];
   const anYears = [...new Set([...Object.keys(db.budget || {}), ...Object.keys(db.incomes || {})])].sort();
   for (const yr of anYears) {
     const anData = buildAnalyticsYearData(yr);
     for (const r of anData.rows) {
-      if (r.incClean || r.incVat || r.totalExp || r.hasSnap) {
-        aRows.push([Number(yr), MONTHS_RU[r.month - 1], r.incClean, r.incSalary, r.incVat, r.totalExp, r.netMonth, r.endBalance ?? '', r.handRub ?? '', r.handTotal ?? '', r.diffRub ?? '']);
+      if (r.incTotal || r.totalExp || r.hasSnap) {
+        aRows.push([Number(yr), MONTHS_RU[r.month - 1], r.incTotal, r.incSalary, r.incVat, r.totalExp, r.netMonth, r.endBalance ?? '', r.handRub ?? '', r.handTotal ?? '', r.diffRub ?? '']);
       }
     }
   }
@@ -1856,7 +1856,22 @@ function ensureNavAndTables(db) {
     if (!yObj || !Array.isArray(yObj.columns)) continue;
     const hasSevaCols = yObj.columns.some(c => c.key === 'firm_zp' || c.key === 'firm_buy');
     if ((!yObj.isArchive || hasSevaCols) && !yObj.columns.some(c => c.key === 'vat_comp')) {
-      yObj.columns.push({ key: 'vat_comp', label: 'Компенсация НДС', group: 'vat' });
+      const fbIdx = yObj.columns.findIndex(c => c.key === 'firm_buy');
+      const vatColObj = { key: 'vat_comp', label: 'Компенсация НДС', group: 'seva' };
+      if (fbIdx >= 0) yObj.columns.splice(fbIdx + 1, 0, vatColObj);
+      else yObj.columns.push(vatColObj);
+    } else {
+      // Ensure vat_comp sits right next to firm_buy and belongs to seva group
+      const vIdx = yObj.columns.findIndex(c => c.key === 'vat_comp');
+      const fbIdx = yObj.columns.findIndex(c => c.key === 'firm_buy');
+      if (vIdx >= 0) {
+        yObj.columns[vIdx].group = 'seva';
+        if (fbIdx >= 0 && vIdx !== fbIdx + 1) {
+          const [vc] = yObj.columns.splice(vIdx, 1);
+          const newFbIdx = yObj.columns.findIndex(c => c.key === 'firm_buy');
+          yObj.columns.splice(newFbIdx + 1, 0, vc);
+        }
+      }
     }
     if (Array.isArray(yObj.months)) {
       for (const m of yObj.months) {
@@ -2122,21 +2137,19 @@ function getEffectiveBudgetMandatory(yr, m, rec) {
 }
 
 function getBudgetLinkedIncomeInfo(yr, m, rec) {
-  const incTotal = getIncomeMonthTotal(yr, m, false);
-  const yObj = STATE.db && STATE.db.incomes && STATE.db.incomes[String(yr)];
-  const row = yObj && Array.isArray(yObj.months) ? yObj.months.find(x => x.month === m) : null;
+  const hasIncomesYear = !!(STATE.db && STATE.db.incomes && STATE.db.incomes[String(yr)]);
+  const incTotal = hasIncomesYear ? getIncomeMonthTotal(yr, m, true) : round2((rec && rec.incomeGeneral) || 0);
   const firmBuy = getIncomeMonthFirmBuyInfo(yr, m).value;
+  const vatComp = getIncomeMonthVat(yr, m);
   const effMand = getEffectiveBudgetMandatory(yr, m, rec);
-  const mandFuel = round2(effMand.items.filter(x => isMandatoryFuel(x)).reduce((a, x) => a + (Number(x.amount) || 0), 0));
-  const mandBas = round2(effMand.items.filter(x => isMandatoryBasement(x)).reduce((a, x) => a + (Number(x.amount) || 0), 0));
-  // Cap company-paid fuel/basement offset by actual «Через фирму» sums when present,
-  // so personal cash fuel above company fuel does not mask one-off company purchases
-  const compFuel = effMand.firmAuto.fuel > 0 ? Math.min(mandFuel, effMand.firmAuto.fuel) : mandFuel;
-  const compBas = effMand.firmAuto.basement > 0 ? Math.min(mandBas, effMand.firmAuto.basement) : mandBas;
-  const mandFuelBas = round2(compFuel + compBas);
-  const excludedFirmBuy = Math.max(0, round2(firmBuy - mandFuelBas));
-  const expected = round2(incTotal - excludedFirmBuy);
-  return { expected, incTotal, firmBuy, mandFuelBas, excludedFirmBuy, firmAuto: effMand.firmAuto };
+  return {
+    hasIncomesYear,
+    expected: incTotal,
+    incTotal,
+    firmBuy,
+    vatComp,
+    firmAuto: effMand.firmAuto
+  };
 }
 
 function findBudgetFirmExpenseMatches(yr) {
@@ -2184,6 +2197,7 @@ function findBudgetFirmExpenseMatches(yr) {
 
 function computeBudgetYear(yr) {
   const bYr = ensureBudgetYear(yr);
+  const hasIncomesYear = !!(STATE.db && STATE.db.incomes && STATE.db.incomes[String(yr)]);
   let rollingPrev = 0;
   const prevYrStr = String(Number(yr) - 1);
   if (STATE.db.budget[prevYrStr]) {
@@ -2195,7 +2209,9 @@ function computeBudgetYear(yr) {
     const rec = bYr[String(m)] || { incomeGeneral:0, returnsFirm:0, returnsShop:0, prevBalanceOverride:null, mandatory:[], expenses:[] };
     const prevBalance = (rec.prevBalanceOverride !== null && rec.prevBalanceOverride !== undefined)
       ? Number(rec.prevBalanceOverride) : rollingPrev;
-    const incomeGeneral = round2(rec.incomeGeneral || 0);
+    const incomeGeneral = hasIncomesYear
+      ? getIncomeMonthTotal(yr, m, true)
+      : round2(rec.incomeGeneral || 0);
     const returnsFirm = round2(rec.returnsFirm || 0);
     const returnsShop = round2(rec.returnsShop || 0);
     const totalInflow = round2(incomeGeneral + returnsFirm + returnsShop);
@@ -2204,17 +2220,18 @@ function computeBudgetYear(yr) {
     const effectiveMandatory = effMand.items;
     const mandatoryTotal = round2(effectiveMandatory.reduce((a, x) => a + (Number(x.amount) || 0), 0));
     const expensesTotal = round2((rec.expenses || []).reduce((a, x) => a + (Number(x.amount) || 0), 0));
-    const netExpenses = round2(expensesTotal - returnsFirm - returnsShop);
-    const netMonth = round2(totalInflow - mandatoryTotal - expensesTotal);
-    const endBalance = round2(totalAvailable - mandatoryTotal - expensesTotal);
-    rollingPrev = endBalance;
     const firmOtherTotal = round2((effMand.firmAuto && effMand.firmAuto.other) || 0);
     const firmOtherItems = (effMand.firmAuto && effMand.firmAuto.otherItems) || [];
+    const allExpensesTotal = round2(mandatoryTotal + expensesTotal + firmOtherTotal);
+    const netExpenses = round2(expensesTotal - returnsFirm - returnsShop);
+    const netMonth = round2(totalInflow - allExpensesTotal);
+    const endBalance = round2(totalAvailable - allExpensesTotal);
+    rollingPrev = endBalance;
     res.push({
-      month: m, rec, prevBalance, incomeGeneral, returnsFirm, returnsShop,
+      month: m, rec, hasIncomesYear, prevBalance, incomeGeneral, returnsFirm, returnsShop,
       totalInflow, totalAvailable, mandatoryTotal, effectiveMandatory, firmAuto: effMand.firmAuto,
       firmOtherTotal, firmOtherItems,
-      expensesTotal, netExpenses, netMonth, endBalance
+      expensesTotal, allExpensesTotal, netExpenses, netMonth, endBalance
     });
   }
   return res;
@@ -2300,7 +2317,7 @@ function getIncomeCellEffectiveValue(yr, m, colKey) {
   return round2(Number((row && row.values && row.values[colKey]) || 0));
 }
 
-function getIncomeMonthTotal(yr, m, includeVat = false) {
+function getIncomeMonthTotal(yr, m, includeVat = true) {
   const yObj = STATE.db && STATE.db.incomes && STATE.db.incomes[String(yr)];
   if (!yObj || !Array.isArray(yObj.columns)) return 0;
   return round2(yObj.columns.reduce((a, c) => {
@@ -2433,20 +2450,13 @@ function renderBudget() {
   const yearData = computeBudgetYear(STATE.budgetYear);
   const cur = yearData[STATE.budgetMonth - 1];
   const linkedIncInfo = getBudgetLinkedIncomeInfo(STATE.budgetYear, STATE.budgetMonth, cur.rec);
-  const linkedInc = linkedIncInfo.expected;
   const linkedKubAuto = getKubAutoReturnsForMonth(STATE.budgetYear, STATE.budgetMonth);
-  const incDiff = round2(cur.incomeGeneral - linkedInc);
-  const incMismatch = Math.abs(incDiff) > 1;
   const kubDiff = round2(cur.returnsFirm - linkedKubAuto);
   const kubMismatch = Math.abs(kubDiff) > 0.5;
-  const monthTotalSpent = round2(cur.mandatoryTotal + cur.expensesTotal);
+  const monthTotalSpent = cur.allExpensesTotal;
 
   const firmExpMatchesYear = findBudgetFirmExpenseMatches(STATE.budgetYear);
-  const firmIncMonthsToClean = yearData.filter(x => {
-    const info = getBudgetLinkedIncomeInfo(STATE.budgetYear, x.month, x.rec);
-    return info.excludedFirmBuy > 0.5 && Math.abs(x.incomeGeneral - info.expected) > 1;
-  }).length;
-  const firmCleanupBadgeCnt = firmExpMatchesYear.length + firmIncMonthsToClean;
+  const firmCleanupBadgeCnt = firmExpMatchesYear.length;
 
   const yearInflow = round2(yearData.reduce((a, x) => a + x.totalInflow, 0));
   const yearMand = round2(yearData.reduce((a, x) => a + x.mandatoryTotal, 0));
@@ -2497,7 +2507,7 @@ function renderBudget() {
         <div class="kval money ${cur.endBalance>=0?'pos':'neg'}">${fmtRub(cur.endBalance)}</div>
         <div class="ksub">С учётом остатка ${fmtRub(cur.prevBalance)}</div>
       </div>
-      <div class="kpi" title="Результат только за выбранный месяц, без переходящего остатка прошлого месяца: (Доходы + Возвраты) − (Обязательные + Повседневные)">
+      <div class="kpi" title="Результат только за выбранный месяц, без переходящего остатка прошлого месяца: (Все доходы + Возвраты) − (Обязательные + Повседневные + Покупки фирмы)">
         <div class="klbl">Доходы − Расходы (месяц)</div>
         <div class="kval money ${cur.netMonth>=0?'pos':'neg'}">${cur.netMonth>=0?'+':''}${fmtRub(cur.netMonth)}</div>
         <div class="ksub">Приход ${fmtRub(cur.totalInflow)} − Расход ${fmtRub(monthTotalSpent)} (без прошл. ост.)</div>
@@ -2505,12 +2515,12 @@ function renderBudget() {
       <div class="kpi">
         <div class="klbl">Обязательные расходы</div>
         <div class="kval money">${fmtRub(cur.mandatoryTotal)}</div>
-        <div class="ksub">${cur.effectiveMandatory.length} статей${(cur.firmAuto.fuel > 0 || cur.firmAuto.basement > 0) ? ' • ⚡ Топл./подвал авто' : ''}</div>
+        <div class="ksub">${cur.effectiveMandatory.length} статей${(cur.firmAuto.fuel > 0 || cur.firmAuto.basement > 0) ? ' • 🔒 Топл./подвал авто' : ''}</div>
       </div>
       <div class="kpi">
-        <div class="klbl">Повседневные траты</div>
-        <div class="kval money">${fmtRub(cur.expensesTotal)}</div>
-        <div class="ksub">Чистые: ${fmtRub(cur.netExpenses)}${cur.firmOtherTotal > 0 ? ` • + фирма: ${fmtRub(cur.firmOtherTotal)}` : ''}</div>
+        <div class="klbl">Повседневные + фирма</div>
+        <div class="kval money">${fmtRub(round2(cur.expensesTotal + cur.firmOtherTotal))}</div>
+        <div class="ksub">Личные: ${fmtRub(cur.expensesTotal)} (чист. ${fmtRub(cur.netExpenses)})${cur.firmOtherTotal > 0 ? ` • Фирма: ${fmtRub(cur.firmOtherTotal)}` : ''}</div>
       </div>
     </div>
 
@@ -2518,24 +2528,26 @@ function renderBudget() {
       <div class="card">
         <div class="chead">
           <div class="ctitle">Доходы и остаток месяца</div>
-          <button id="bEditInc" class="btn btn-out btn-xs">✏️ Изменить</button>
+          <button id="bEditInc" class="btn btn-out btn-xs">✏️ Возвраты / остаток</button>
         </div>
         <table>
-          <tr class="${incMismatch?'row-mismatch':''}">
-            <td class="${incMismatch?'neg b':''}">Общий доход${incMismatch ? ` <span class="bdg bdg-r" title="Расхождение с итогом месяца в таблице «Доходы»">≠ Доходы (${incDiff>0?'+':''}${fmtNum(incDiff)})</span>` : ''}${curF.incomeGeneral ? `<div class="mut" style="font-size:11px;font-weight:400">=${esc(curF.incomeGeneral)}</div>` : ''}</td>
-            <td class="tr b money ${incMismatch?'neg':''}">${fmtRub(cur.incomeGeneral)}</td>
-          </tr>
-          <tr class="${incMismatch?'row-mismatch-sub':'row-auto-locked'}">
-            <td style="font-size:12px" title="${linkedIncInfo.excludedFirmBuy > 0.5 ? `Доходы (${fmtNum(linkedIncInfo.incTotal)}) − разовые покупки со счёта фирмы (${fmtNum(linkedIncInfo.excludedFirmBuy)}). Топливо и аренда подвала оставлены, т.к. компенсируются в Обязательных.` : 'Рассчитано автоматически из раздела «Доходы» (недоступно для редактирования здесь)'}">
-              <span class="auto-lock-bdg">🔒 авто из «Доходы»</span>
-              ${linkedIncInfo.excludedFirmBuy > 0.5 ? `<span class="mut" style="margin-left:4px">без покупок фирмы −${fmtNum(linkedIncInfo.excludedFirmBuy)}</span>` : `<span class="mut" style="margin-left:4px">${MONTHS_RU[STATE.budgetMonth-1]}</span>`}
-            </td>
-            <td class="tr" style="font-size:12px;white-space:nowrap">
-              <span class="money ${incMismatch?'neg b':'b'}">${fmtRub(linkedInc)}</span>
-              ${incMismatch ? `<button id="bPullInc" class="btn btn-out btn-xs" style="margin-left:5px">Подтянуть</button>` : '<span class="bdg bdg-g" style="margin-left:4px">OK</span>'}
-              <button type="button" class="btn btn-xs btn-out" id="bGoInc" style="margin-left:3px" title="Открыть родительский раздел «Доходы»">↗</button>
-            </td>
-          </tr>
+          ${cur.hasIncomesYear ? `
+            <tr class="row-auto-locked" title="Подтягиваются автоматически ВСЕ доходы месяца из раздела «Доходы» (включая ЗП, прибыль, покупки фирмы, компенсацию НДС, семью). Редактирование — в «Доходах».">
+              <td>
+                <div class="b">Общий доход <span class="auto-lock-bdg" style="margin-left:4px">🔒 авто из «Доходы»</span></div>
+                <div class="mut" style="font-size:11px">Все доходы: ЗП, прибыль, покупки${linkedIncInfo.vatComp > 0 ? `, НДС ${fmtNum(linkedIncInfo.vatComp)}` : ''}, семья</div>
+              </td>
+              <td class="tr b money" style="color:var(--pri);white-space:nowrap">
+                ${fmtRub(cur.incomeGeneral)}
+                <button type="button" class="btn btn-xs btn-out" id="bGoInc" style="margin-left:5px" title="Открыть родительский раздел «Доходы»">↗</button>
+              </td>
+            </tr>
+          ` : `
+            <tr>
+              <td>Общий доход${curF.incomeGeneral ? `<div class="mut" style="font-size:11px;font-weight:400">=${esc(curF.incomeGeneral)}</div>` : ''}</td>
+              <td class="tr b money">${fmtRub(cur.incomeGeneral)}</td>
+            </tr>
+          `}
           <tr class="${kubMismatch?'row-mismatch':''}">
             <td class="${kubMismatch?'neg b':''}">Возвраты Стройрек${kubMismatch ? ` <span class="bdg bdg-r" title="Расхождение с суммой «Авто / поездки» в Сейфе КУБ за этот месяц">≠ Сейф КУБ (${kubDiff>0?'+':''}${fmtNum(kubDiff)})</span>` : ''}${curF.returnsFirm ? `<div class="mut" style="font-size:11px;font-weight:400">=${esc(curF.returnsFirm)}</div>` : ''}</td>
             <td class="tr money ${kubMismatch?'neg b':''}">${fmtRub(cur.returnsFirm)}</td>
@@ -2554,10 +2566,6 @@ function renderBudget() {
           <tr><td>Возвраты магазины / покупки${curF.returnsShop ? `<div class="mut" style="font-size:11px">=${esc(curF.returnsShop)}</div>` : ''}</td><td class="tr money">${fmtRub(cur.returnsShop)}</td></tr>
           <tr class="${cur.rec.prevBalanceOverride === null ? 'row-auto-locked' : ''}"><td>Остаток прошлого месяца ${cur.rec.prevBalanceOverride !== null ? '<span class="bdg">ручн.</span>' : '<span class="auto-lock-bdg">🔒 автоперенос</span>'}${cur.rec.prevBalanceOverride !== null && curF.prevBalanceOverride ? `<div class="mut" style="font-size:11px">=${esc(curF.prevBalanceOverride)}</div>` : ''}</td><td class="tr money ${cur.prevBalance>=0?'pos':'neg'}">${fmtRub(cur.prevBalance)}</td></tr>
           <tr style="border-top:2px solid var(--brd)"><td class="b">Итого доступно в месяце</td><td class="tr b money">${fmtRub(cur.totalAvailable)}</td></tr>
-          ${cur.firmOtherTotal > 0 ? `<tr class="row-auto-locked" title="Разовые покупки со счёта фирмы (кроме Топлива и Аренды подвала, которые в Обязательных). Только для чтения — редактируется в разделе «Через фирму».">
-            <td style="font-size:12.5px">🏢 Покупки со счёта фирмы <span class="auto-lock-bdg" style="margin-left:4px">🔒 авто из «Через фирму»</span></td>
-            <td class="tr money b" style="color:var(--pri);white-space:nowrap">${fmtRub(cur.firmOtherTotal)} <button type="button" class="btn btn-xs btn-out" id="bGoFirmTop" style="margin-left:4px" title="Открыть родительский раздел «Через фирму»">↗</button></td>
-          </tr>` : ''}
         </table>
       </div>
 
@@ -2672,7 +2680,7 @@ function renderBudget() {
                 <td class="c-main">
                   <div style="display:flex;flex-wrap:wrap;gap:5px;align-items:center">
                     <span class="auto-lock-bdg">🔒 авто из «Через фирму»</span>
-                    <span class="mut" style="font-size:11.5px">только чтение • оплачено со счёта фирмы (кроме топл./подвала), на личный баланс не влияет</span>
+                    <span class="mut" style="font-size:11.5px">только чтение • учтено в расходах и балансе месяца (компенсирует «Покупки Стройрек» в доходах)</span>
                   </div>
                   <details class="bday-det">
                     <summary>Состав покупок со счёта фирмы (${cur.firmOtherItems.length})</summary>
@@ -2708,20 +2716,17 @@ function renderBudget() {
       </div>
       <div class="twrap">
         <table class="tbl-matrix">
-          <thead><tr><th>Месяц</th><th class="tr">Доход + возвр.</th><th class="tr">Обязательные</th><th class="tr">Повседневные</th><th class="tr" title="Разовые покупки со счёта фирмы за месяц (кроме Топлива и Аренды подвала, которые уже в Обязательных). Учтены в общих расходах, не уменьшают личный баланс.">Покупки фирмы<span class="inc-src auto">⚡ из Фирмы</span></th><th class="tr" title="Приход месяца минус личные расходы месяца (без учёта остатка прошлого месяца)">Доход − Расход</th><th class="tr" title="С учётом переходящего остатка прошлого месяца">Баланс на конец</th></tr></thead>
+          <thead><tr><th>Месяц</th><th class="tr">Все доходы + возвр.</th><th class="tr">Обязательные</th><th class="tr">Повседневные</th><th class="tr" title="Разовые покупки со счёта фирмы за месяц (кроме Топлива и Аренды подвала, которые уже в Обязательных). Учтены в расходах и балансе месяца.">Покупки фирмы<span class="inc-src auto">🔒 из Фирмы</span></th><th class="tr" title="Все доходы + возвраты минус все расходы месяца (без учёта остатка прошлого месяца)">Доход − Расход</th><th class="tr" title="С учётом переходящего остатка прошлого месяца">Баланс на конец</th></tr></thead>
           <tbody>
             ${yearData.map(x => {
-              const mIncInfo = getBudgetLinkedIncomeInfo(STATE.budgetYear, x.month, x.rec);
-              const mInc = mIncInfo.expected;
               const mKub = getKubAutoReturnsForMonth(STATE.budgetYear, x.month);
-              const badI = Math.abs(x.incomeGeneral - mInc) > 1;
               const badK = Math.abs(x.returnsFirm - mKub) > 0.5;
-              const warnTxt = [badI ? `Общий доход (${fmtNum(x.incomeGeneral)}) ≠ Доходы без покупок фирмы (${fmtNum(mInc)})` : '', badK ? `Возвраты Стройрек (${fmtNum(x.returnsFirm)}) ≠ Сейф КУБ Авто (${fmtNum(mKub)})` : ''].filter(Boolean).join('; ');
+              const warnTxt = badK ? `Возвраты Стройрек (${fmtNum(x.returnsFirm)}) ≠ Сейф КУБ Авто (${fmtNum(mKub)})` : '';
               const firmTip = x.firmOtherItems.length ? x.firmOtherItems.map(fi => `${fi.date} ${fi.agent}: ${fmtNum(fi.amount)}`).join('; ') : '';
               return `
               <tr style="cursor:pointer;${x.month===STATE.budgetMonth?'background:var(--pris)':''}" data-jump-m="${x.month}">
-                <td class="b">${MONTHS_RU[x.month-1]}${(badI||badK)?`<span class="inc-dot" title="${esc(warnTxt)}"></span>`:''}</td>
-                <td class="tr money ${(badI||badK)?'neg b':''}" title="${esc(warnTxt)}">${fmtRub(x.totalInflow)}</td>
+                <td class="b">${MONTHS_RU[x.month-1]}${badK?`<span class="inc-dot" title="${esc(warnTxt)}"></span>`:''}</td>
+                <td class="tr money ${badK?'neg b':''}" title="${esc(warnTxt)}">${fmtRub(x.totalInflow)}</td>
                 <td class="tr money">${fmtRub(x.mandatoryTotal)}</td>
                 <td class="tr money">${fmtRub(x.expensesTotal)}</td>
                 <td class="tr money" style="${x.firmOtherTotal?'color:var(--pri);font-weight:600':''}" title="${esc(firmTip)}">${x.firmOtherTotal ? fmtRub(x.firmOtherTotal) : '<span class="mut">—</span>'}</td>
@@ -2771,7 +2776,6 @@ function renderBudget() {
     switchTab('firm');
   };
   if ($('bGoFirm')) $('bGoFirm').onclick = jumpToFirmMonth;
-  if ($('bGoFirmTop')) $('bGoFirmTop').onclick = jumpToFirmMonth;
   document.querySelectorAll('[data-go-firm-m]').forEach(btn => btn.onclick = jumpToFirmMonth);
   if ($('bGoInc')) $('bGoInc').onclick = () => {
     STATE.incomeYear = STATE.budgetYear;
@@ -2782,11 +2786,6 @@ function renderBudget() {
     STATE.kubMonth = String(STATE.budgetMonth);
     STATE.kubCat = 'Авто / поездки';
     switchTab('kub');
-  };
-  if ($('bPullInc')) $('bPullInc').onclick = async () => {
-    cur.rec.incomeGeneral = linkedInc;
-    if (cur.rec.formulas) delete cur.rec.formulas.incomeGeneral;
-    await saveVault(); renderBudget(); toast('Доход подтянут из таблицы «Доходы»');
   };
   if ($('bPullKub')) $('bPullKub').onclick = async () => {
     cur.rec.returnsFirm = linkedKubAuto;
@@ -2850,29 +2849,46 @@ function renderBudget() {
 function openBudgetIncomeModal(cur) {
   const hasOvr = cur.rec.prevBalanceOverride !== null && cur.rec.prevBalanceOverride !== undefined;
   const fMap = cur.rec.formulas || {};
+  const lockInc = !!cur.hasIncomesYear;
   openModal(`Доходы и возвраты — ${MONTHS_RU[cur.month-1]} ${STATE.budgetYear}`, `
-    <div class="fld"><label>Общий доход (сохраняет все слагаемые, напр. 310390+15227)</label><input id="biGen" class="inp" value="${esc(fMap.incomeGeneral || cur.rec.incomeGeneral)}"><div id="biGenH" class="chint"></div></div>
+    ${lockInc ? `
+      <div class="fld">
+        <div class="sn-kub-head">
+          <label>Общий доход <span class="auto-lock-bdg">🔒 авто из «Доходы»</span></label>
+          <button type="button" id="biGoInc" class="btn btn-xs btn-out">↗ Доходы</button>
+        </div>
+        <input id="biGen" class="inp inp-locked" value="${esc(cur.incomeGeneral)}" readonly>
+        <div id="biGenH" class="chint">Все доходы месяца (ЗП, прибыль, покупки, НДС, семья) подтягиваются автоматически</div>
+      </div>
+    ` : `
+      <div class="fld"><label>Общий доход (сохраняет все слагаемые, напр. 310390+15227)</label><input id="biGen" class="inp" value="${esc(fMap.incomeGeneral || cur.rec.incomeGeneral)}"><div id="biGenH" class="chint"></div></div>
+    `}
     <div class="fld"><label>Возвраты Стройрек (поддерживает формулы)</label><input id="biFirm" class="inp" value="${esc(fMap.returnsFirm || cur.rec.returnsFirm)}"><div id="biFirmH" class="chint"></div></div>
     <div class="fld"><label>Возвраты магазины / покупки (поддерживает формулы)</label><input id="biShop" class="inp" value="${esc(fMap.returnsShop || cur.rec.returnsShop)}"><div id="biShopH" class="chint"></div></div>
     <label class="chk"><input type="checkbox" id="biUseOvr" ${hasOvr?'checked':''}> Задать «Остаток прошлого месяца» вручную (иначе автоперенос)</label>
     <div class="fld ${hasOvr?'':'hidden'}" id="biOvrWrap"><label>Остаток прошлого месяца (поддерживает формулы)</label><input id="biOvr" class="inp" value="${esc(hasOvr ? (fMap.prevBalanceOverride || cur.rec.prevBalanceOverride) : cur.prevBalance)}"><div id="biOvrH" class="chint"></div></div>
     <div class="mfoot"><button id="biSave" class="btn btn-pri">Сохранить</button></div>
   `, (close) => {
-    bindCalcPreview($('biGen'), $('biGenH'));
+    if (!lockInc) bindCalcPreview($('biGen'), $('biGenH'));
+    if ($('biGoInc')) $('biGoInc').onclick = () => { close(); STATE.incomeYear = STATE.budgetYear; switchTab('incomes'); };
     bindCalcPreview($('biFirm'), $('biFirmH'));
     bindCalcPreview($('biShop'), $('biShopH'));
     bindCalcPreview($('biOvr'), $('biOvrH'));
     $('biUseOvr').onchange = (e) => $('biOvrWrap').classList.toggle('hidden', !e.target.checked);
     $('biSave').onclick = async () => {
-      const g = safeEvalMath($('biGen').value), f = safeEvalMath($('biFirm').value), s = safeEvalMath($('biShop').value);
-      if (!g.ok || !f.ok || !s.ok) { toast('Проверьте формулы', 'err'); return; }
+      const f = safeEvalMath($('biFirm').value), s = safeEvalMath($('biShop').value);
+      if (!f.ok || !s.ok) { toast('Проверьте формулы', 'err'); return; }
       if (!cur.rec.formulas) cur.rec.formulas = {};
       const setF = (key, rawVal) => {
         const expr = extractFormula(rawVal);
         if (expr) cur.rec.formulas[key] = expr;
         else delete cur.rec.formulas[key];
       };
-      cur.rec.incomeGeneral = g.value; setF('incomeGeneral', $('biGen').value);
+      if (!lockInc) {
+        const g = safeEvalMath($('biGen').value);
+        if (!g.ok) { toast('Проверьте формулу дохода', 'err'); return; }
+        cur.rec.incomeGeneral = g.value; setF('incomeGeneral', $('biGen').value);
+      }
       cur.rec.returnsFirm = f.value; setF('returnsFirm', $('biFirm').value);
       cur.rec.returnsShop = s.value; setF('returnsShop', $('biShop').value);
       if ($('biUseOvr').checked) {
@@ -2890,70 +2906,39 @@ function openBudgetIncomeModal(cur) {
 }
 
 function openBudgetFirmCleanupModal(yearStr) {
-  const yearData = computeBudgetYear(yearStr);
   const expMatches = findBudgetFirmExpenseMatches(yearStr);
-  const incDiffMonths = yearData.map(x => {
-    const info = getBudgetLinkedIncomeInfo(yearStr, x.month, x.rec);
-    const diff = round2(info.expected - x.incomeGeneral);
-    return { month: x.month, rec: x.rec, curInc: x.incomeGeneral, expected: info.expected, excludedFirmBuy: info.excludedFirmBuy, otherItems: info.firmAuto.otherItems, diff };
-  }).filter(x => Math.abs(x.diff) > 1);
-
-  if (!expMatches.length && !incDiffMonths.length) {
-    toast(`За ${yearStr} год в Бюджете нет лишних покупок со счёта фирмы!`);
+  if (!expMatches.length) {
+    toast(`За ${yearStr} год дублей покупок фирмы в «Повседневных тратах» нет!`);
     return;
   }
 
-  openModal(`🧹 Очистка покупок со счёта фирмы в Бюджете (${yearStr})`, `
+  openModal(`🧹 Дубли покупок фирмы в «Повседневных тратах» (${yearStr})`, `
     <div class="lstat" style="margin-top:0;margin-bottom:10px;background:var(--alt);color:var(--txt);border-color:var(--brd)">
-      Покупки со счёта фирмы (кроме <b>Топлива</b> и <b>Аренды подвала</b>, которые автоматически отражаются в Обязательных) не влияют на личные карты/наличные. Записи в «🏢 Через фирму» и «💰 Доходы» при этом <b>не удаляются</b>.
+      Покупки со счёта фирмы уже автоматически подтягиваются в Бюджет отдельной строкой <b>«🏢 Через фирму»</b> (а Топливо и Подвал — в «Обязательные»). Если те же траты были внесены ещё и вручную в «Повседневные», уберите дубли ниже. Записи в «🏢 Через фирму» и «💰 Доходы» при этом <b>не удаляются</b>.
     </div>
 
-    ${expMatches.length ? `
-      <div class="b" style="margin-bottom:6px">1. В «Повседневных тратах» Бюджета (${expMatches.length} шт.):</div>
-      <div class="twrap" style="margin-bottom:12px;max-height:200px;overflow:auto;border:1px solid var(--brd);border-radius:9px">
-        <table>
-          <thead><tr><th style="width:30px"></th><th>Дата</th><th>Описание / причина</th><th class="tr">Сумма</th></tr></thead>
-          <tbody>
-            ${expMatches.map((m, idx) => `<tr>
-              <td><input type="checkbox" class="bf-exp-chk" data-idx="${idx}" checked style="width:16px;height:16px;accent-color:var(--pri)"></td>
-              <td style="white-space:nowrap" class="b">${esc(m.expense.date)}</td>
-              <td>${esc(m.expense.desc || m.expense.category)}<div class="mut" style="font-size:11px">${esc(m.reason)}</div></td>
-              <td class="tr money b">${fmtNum(m.expense.amount)}</td>
-            </tr>`).join('')}
-          </tbody>
-        </table>
-      </div>
-    ` : '<div class="mut" style="font-size:12px;margin-bottom:10px">✓ В «Повседневных тратах» за ' + esc(yearStr) + ' совпадений с покупками со счёта фирмы не найдено.</div>'}
-
-    ${incDiffMonths.length ? `
-      <div class="b" style="margin-bottom:6px">2. В «Общем доходе» Бюджета (убрать разовые покупки фирмы, ${incDiffMonths.length} мес.):</div>
-      <div class="twrap" style="margin-bottom:10px;max-height:220px;overflow:auto;border:1px solid var(--brd);border-radius:9px">
-        <table>
-          <thead><tr><th style="width:30px"></th><th>Месяц</th><th class="tr">Сейчас</th><th class="tr">Покупки фирмы</th><th class="tr">Станет</th></tr></thead>
-          <tbody>
-            ${incDiffMonths.map(x => `<tr>
-              <td><input type="checkbox" class="bf-inc-chk" data-m="${x.month}" ${x.excludedFirmBuy > 0.5 ? 'checked' : ''} style="width:16px;height:16px;accent-color:var(--pri)"></td>
-              <td>
-                <div class="b">${MONTHS_RU[x.month - 1]}</div>
-                ${x.otherItems.length ? `<div class="mut" style="font-size:10.5px">${x.otherItems.map(o => `${fmtShortDateRu(o.date)} ${o.agent} (${fmtNum(o.amount)})`).join(', ')}</div>` : ''}
-              </td>
-              <td class="tr money">${fmtNum(x.curInc)}</td>
-              <td class="tr money neg">${x.excludedFirmBuy > 0.5 ? '−' + fmtNum(x.excludedFirmBuy) : '—'}</td>
-              <td class="tr money b pos">${fmtNum(x.expected)}</td>
-            </tr>`).join('')}
-          </tbody>
-        </table>
-      </div>
-    ` : ''}
+    <div class="twrap" style="margin-bottom:12px;max-height:240px;overflow:auto;border:1px solid var(--brd);border-radius:9px">
+      <table>
+        <thead><tr><th style="width:30px"></th><th>Дата</th><th>Описание / причина</th><th class="tr">Сумма</th></tr></thead>
+        <tbody>
+          ${expMatches.map((m, idx) => `<tr>
+            <td><input type="checkbox" class="bf-exp-chk" data-idx="${idx}" checked style="width:16px;height:16px;accent-color:var(--pri)"></td>
+            <td style="white-space:nowrap" class="b">${esc(m.expense.date)}</td>
+            <td>${esc(m.expense.desc || m.expense.category)}<div class="mut" style="font-size:11px">${esc(m.reason)}</div></td>
+            <td class="tr money b">${fmtNum(m.expense.amount)}</td>
+          </tr>`).join('')}
+        </tbody>
+      </table>
+    </div>
 
     <div class="mfoot">
       <button type="button" id="bfCancel" class="btn btn-out">Отмена</button>
-      <button type="button" id="bfApply" class="btn btn-pri">🧹 Применить очистку</button>
+      <button type="button" id="bfApply" class="btn btn-pri">🧹 Убрать дубли</button>
     </div>
   `, (close) => {
     $('bfCancel').onclick = close;
     $('bfApply').onclick = async () => {
-      let rmExp = 0, updInc = 0;
+      let rmExp = 0;
       const bYr = ensureBudgetYear(yearStr);
       const checkedExp = Array.from(document.querySelectorAll('.bf-exp-chk:checked')).map(c => expMatches[Number(c.dataset.idx)]);
       for (const hit of checkedExp) {
@@ -2965,17 +2950,11 @@ function openBudgetFirmCleanupModal(yearStr) {
           if (rec.expenses.length < before) rmExp++;
         }
       }
-      const checkedIncM = new Set(Array.from(document.querySelectorAll('.bf-inc-chk:checked')).map(c => Number(c.dataset.m)));
-      for (const x of incDiffMonths) {
-        if (!checkedIncM.has(x.month)) continue;
-        x.rec.incomeGeneral = x.expected;
-        updInc++;
-      }
-      if (!rmExp && !updInc) { toast('Ничего не выбрано', 'warn'); return; }
+      if (!rmExp) { toast('Ничего не выбрано', 'warn'); return; }
       await saveVault();
       close();
       renderBudget();
-      toast(`Очищено в Бюджете: трат −${rmExp}, доходов обновлено за ${updInc} мес.`);
+      toast(`Убрано дублей из «Повседневных трат»: ${rmExp}`);
     };
   }, { wide: true });
 }
@@ -3082,7 +3061,7 @@ function applyDailyIncomeDelta(dateStr, target, delta, syncBudgetGeneral, addExp
         if (nextF) mRow.formulas[colKey] = nextF;
       }
     }
-    if (syncBudgetGeneral && colKey !== 'vat_comp' && colKey !== 'firm_buy') {
+    if (syncBudgetGeneral && !(STATE.db.incomes && STATE.db.incomes[yStr]) && colKey !== 'vat_comp' && colKey !== 'firm_buy') {
       const prevG = Number(bucket.incomeGeneral) || 0;
       bucket.incomeGeneral = round2(prevG + delta);
       updateBucketFormula('incomeGeneral', prevG);
@@ -3580,8 +3559,8 @@ function getIncomeColSourceMeta(col) {
   if (k === 'vat_comp') {
     return {
       kind: 'vat',
-      badge: '⚡ авто из КУБ',
-      tip: 'Подтягивается АВТОМАТИЧЕСКИ из «🔐 Сейф КУБ» (все списания с категорией/описанием Компенсация НДС) по дате операции. Отделена от зарплаты и всех остальных доходов.'
+      badge: '🔒 авто из КУБ',
+      tip: 'Подтягивается 100% автоматически из «🔐 Сейф КУБ» (Компенсация НДС) по дате операции. Учитывается в «Итого Сева», «Итого доходы» и в Бюджете.'
     };
   }
   return {
@@ -3849,14 +3828,26 @@ function renderIncomes() {
   const years = Object.keys(STATE.db.incomes).sort();
   if (!years.includes(STATE.incomeYear)) STATE.incomeYear = years[years.length - 1] || '2026';
   const yObj = STATE.db.incomes[STATE.incomeYear];
-  const cols = yObj.columns || [];
-  const vatCol = cols.find(c => c.key === 'vat_comp') || null;
-  const regCols = cols.filter(c => c.key !== 'vat_comp');
-  const hasSalaryPair = regCols.some(c => c.key === 'firm_buy') && regCols.some(c => c.key === 'firm_zp');
+  const rawCols = yObj.columns || [];
+  // Order columns so Компенсация НДС always sits right next to Покупки Стройрек
+  const vatCol = rawCols.find(c => c.key === 'vat_comp') || null;
+  const baseCols = rawCols.filter(c => c.key !== 'vat_comp');
+  const cols = [];
+  let vatPlaced = false;
+  for (const c of baseCols) {
+    cols.push(c);
+    if (c.key === 'firm_buy' && vatCol) {
+      cols.push(vatCol);
+      vatPlaced = true;
+    }
+  }
+  if (vatCol && !vatPlaced) cols.push(vatCol);
 
-  // Build ordered display descriptors for regular columns (injecting calculated Salary right after firm_zp)
+  const hasSalaryPair = cols.some(c => c.key === 'firm_buy') && cols.some(c => c.key === 'firm_zp');
+
+  // Build ordered display descriptors (injecting calculated Salary right after firm_zp)
   const displayCols = [];
-  for (const c of regCols) {
+  for (const c of cols) {
     displayCols.push({ type: 'col', col: c });
     if (hasSalaryPair && c.key === 'firm_zp') {
       displayCols.push({ type: 'salary' });
@@ -3882,9 +3873,9 @@ function renderIncomes() {
     return round2(Number((mRow && mRow.values && mRow.values[cKey]) || 0));
   };
 
-  // Year totals across all years (regular incomes without VAT compensation, via single source of truth)
+  // Year totals across all years (ALL incomes including VAT compensation, single source of truth)
   const yearTotalsByYear = years.map(y => {
-    const sum = round2(Array.from({ length: 12 }, (_, i) => getIncomeMonthTotal(y, i + 1, false)).reduce((a, b) => a + b, 0));
+    const sum = round2(Array.from({ length: 12 }, (_, i) => getIncomeMonthTotal(y, i + 1, true)).reduce((a, b) => a + b, 0));
     return { year: y, sum };
   });
   const curYearObj = yearTotalsByYear.find(x => x.year === STATE.incomeYear) || { sum: 0 };
@@ -3895,23 +3886,22 @@ function renderIncomes() {
   cols.forEach(c => {
     colSums[c.key] = round2(yObj.months.reduce((a, m) => a + getCellEffVal(m.month, c.key), 0));
   });
-  const regTotal = curYearObj.sum;
+  const allTotal = curYearObj.sum;
   const vatSum = vatCol ? (colSums.vat_comp || 0) : 0;
-  const grandTotal = round2(regTotal + vatSum);
 
+  const isSevaCol = (c) => c.group === 'seva' || c.key === 'vat_comp';
   const salarySum = hasSalaryPair ? round2((colSums.firm_buy || 0) + (colSums.firm_zp || 0)) : 0;
-  const salaryPct = regTotal > 0 ? (salarySum / regTotal * 100) : 0;
-  const sevaSum = round2(regCols.filter(c => c.group === 'seva').reduce((a, c) => a + (colSums[c.key] || 0), 0));
-  const sevaPct = regTotal > 0 ? (sevaSum / regTotal * 100) : 0;
+  const salaryPct = allTotal > 0 ? (salarySum / allTotal * 100) : 0;
+  const sevaSum = round2(cols.filter(isSevaCol).reduce((a, c) => a + (colSums[c.key] || 0), 0));
+  const sevaPct = allTotal > 0 ? (sevaSum / allTotal * 100) : 0;
   const profitSum = colSums.firm_profit || 0;
 
-  const activeRegMonths = yObj.months.filter(m => regCols.some(c => getCellEffVal(m.month, c.key) !== 0)).length;
   const activeAnyMonths = yObj.months.filter(m => cols.some(c => getCellEffVal(m.month, c.key) !== 0)).length;
-  const avgMonths = activeRegMonths || activeAnyMonths || 12;
+  const avgMonths = activeAnyMonths || 12;
 
   // Count monthly KUB discrepancies for Profit (ZP, Покупки фирмы и НДС теперь авто)
-  const hasZpCol = regCols.some(c => c.key === 'firm_zp');
-  const hasPrCol = regCols.some(c => c.key === 'firm_profit');
+  const hasZpCol = cols.some(c => c.key === 'firm_zp');
+  const hasPrCol = cols.some(c => c.key === 'firm_profit');
   let prMismatchMonths = 0;
   for (const m of yObj.months) {
     const vals = m.values || {};
@@ -3974,27 +3964,25 @@ function renderIncomes() {
     </div>`;
   }
 
-  // Helper to build footer cells for Share % and Monthly Average (merging firm_buy + firm_zp into Зарплата)
+  // Helper to build footer cells for Share % and Monthly Average
   const buildCombinedFooterCells = (mode) => {
     const out = [];
     for (let i = 0; i < displayCols.length; i++) {
       const dc = displayCols[i];
-      if (hasSalaryPair && dc.type === 'col' && dc.col.key === 'firm_buy' &&
-          displayCols[i + 1] && displayCols[i + 1].type === 'col' && displayCols[i + 1].col.key === 'firm_zp') {
-        out.push(`<td colspan="2" class="tr mut" style="font-size:11px;font-style:italic" title="Покупки Стройрек + ЗП Стройрек считаются вместе как «Зарплата»">вместе в «Зарплата» →</td>`);
-        i++; // skip firm_zp
-      } else if (dc.type === 'salary') {
+      if (dc.type === 'salary') {
         if (mode === 'pct') {
-          out.push(`<td class="tr b col-calc-sal" style="color:var(--pri)">${regTotal ? salaryPct.toFixed(1) + '%' : '—'}</td>`);
+          out.push(`<td class="tr b col-calc-sal" style="color:var(--pri)">${allTotal ? salaryPct.toFixed(1) + '%' : '—'}</td>`);
         } else {
           out.push(`<td class="tr b money col-calc-sal" style="color:var(--pri)">${fmtNum(salarySum / avgMonths)}</td>`);
         }
       } else {
         const key = dc.col.key;
-        if (mode === 'pct') {
-          out.push(`<td class="tr mut">${regTotal ? ((colSums[key] || 0) / regTotal * 100).toFixed(1) + '%' : '—'}</td>`);
+        if (hasSalaryPair && (key === 'firm_buy' || key === 'firm_zp')) {
+          out.push(`<td class="tr mut" style="font-size:10.5px;font-style:italic" title="Покупки Стройрек + ЗП Стройрек считаются вместе в столбце «Зарплата»">в «Зарплата»</td>`);
+        } else if (mode === 'pct') {
+          out.push(`<td class="tr mut">${allTotal ? ((colSums[key] || 0) / allTotal * 100).toFixed(1) + '%' : '—'}</td>`);
         } else {
-          out.push(`<td class="tr money">${fmtNum((colSums[key] || 0) / avgMonths)}</td>`);
+          out.push(`<td class="tr money" style="${key==='vat_comp'?'color:var(--amb)':''}">${fmtNum((colSums[key] || 0) / avgMonths)}</td>`);
         }
       }
     }
@@ -4005,7 +3993,7 @@ function renderIncomes() {
     <div class="phead">
       <div>
         <div class="ptitle">${esc((getNavMeta('incomes')||{}).icon||'💰')} ${esc((getNavMeta('incomes')||{}).label||'Доходы')} — ${esc(STATE.incomeYear)} год</div>
-        <div class="mut" style="font-size:12px">Покупки Стройрек + ЗП Стройрек = Зарплата (доля и среднее вместе) • Сверка ЗП, Прибыли и НДС с Сейфом КУБ</div>
+        <div class="mut" style="font-size:12px">Все доходы суммарно (включая Покупки фирмы, Компенсацию НДС, ЗП и Прибыль) • Автоматически передаются в Бюджет</div>
       </div>
       <div class="tbar">
         <select id="iYearSel" class="inp">${years.map(y => `<option value="${esc(y)}" ${y===STATE.incomeYear?'selected':''}>${esc(y)} год</option>`).join('')}</select>
@@ -4016,9 +4004,9 @@ function renderIncomes() {
 
     <div class="kpis">
       <div class="kpi hi">
-        <div class="klbl">Доходы за ${esc(STATE.incomeYear)} (без НДС)</div>
-        <div class="kval money pos">${fmtRub(regTotal)}</div>
-        <div class="ksub">${yoy !== null ? `${yoy>=0?'+':''}${yoy.toFixed(1)}% к ${Number(STATE.incomeYear)-1} г.` : 'Базовый год'} • ср. ${fmtRub(regTotal / avgMonths)}/мес</div>
+        <div class="klbl">Всего доходов за ${esc(STATE.incomeYear)}</div>
+        <div class="kval money pos">${fmtRub(allTotal)}</div>
+        <div class="ksub">${yoy !== null ? `${yoy>=0?'+':''}${yoy.toFixed(1)}% к ${Number(STATE.incomeYear)-1} г.` : 'Базовый год'} • ср. ${fmtRub(allTotal / avgMonths)}/мес</div>
       </div>
       ${hasSalaryPair ? `
         <div class="kpi">
@@ -4029,28 +4017,20 @@ function renderIncomes() {
       ` : `
         <div class="kpi">
           <div class="klbl">В среднем в месяц</div>
-          <div class="kval money">${fmtRub(regTotal / avgMonths)}</div>
+          <div class="kval money">${fmtRub(allTotal / avgMonths)}</div>
           <div class="ksub">По ${avgMonths} мес.</div>
         </div>
       `}
       <div class="kpi">
-        <div class="klbl">Итого Сева (ЗП + Прибыль)</div>
+        <div class="klbl">Итого Сева (Пок. + НДС + ЗП + Приб.)</div>
         <div class="kval money">${fmtRub(sevaSum)}</div>
-        <div class="ksub">${sevaPct.toFixed(1)}% от доходов${profitSum ? ` • Прибыль: ${fmtRub(profitSum)}` : ''}</div>
+        <div class="ksub">${sevaPct.toFixed(1)}% от доходов${profitSum ? ` • Приб.: ${fmtRub(profitSum)}` : ''}${vatSum ? ` • НДС: ${fmtRub(vatSum)}` : ''}</div>
       </div>
-      ${vatCol ? `
-        <div class="kpi" style="border-color:rgba(217,119,6,.45)">
-          <div class="klbl">Компенсация НДС (из КУБ)</div>
-          <div class="kval money" style="color:var(--amb)">${fmtRub(vatSum)}</div>
-          <div class="ksub">Ср. ${fmtRub(vatSum / avgMonths)}/мес • Всего с НДС: ${fmtRub(grandTotal)}</div>
-        </div>
-      ` : `
-        <div class="kpi">
-          <div class="klbl">Тася + семья / прочее</div>
-          <div class="kval money">${fmtRub(regTotal - sevaSum)}</div>
-          <div class="ksub">${(100 - sevaPct).toFixed(1)}% от всех доходов</div>
-        </div>
-      `}
+      <div class="kpi">
+        <div class="klbl">Тася + семья / прочее</div>
+        <div class="kval money">${fmtRub(round2(allTotal - sevaSum))}</div>
+        <div class="ksub">${allTotal ? (100 - sevaPct).toFixed(1) : '0.0'}% от всех доходов</div>
+      </div>
     </div>
 
     ${reconHtml}
@@ -4058,10 +4038,10 @@ function renderIncomes() {
     <div class="card">
       <div class="chead"><div class="ctitle">Помесячная таблица (${esc(STATE.incomeYear)})</div></div>
       <div class="inc-legend">
-        <span><span class="auto-lock-bdg">🔒 авто из Фирмы</span> <b>Покупки Стройрек</b> — 100% авто (все позиции «Через фирму»)</span>
-        <span><b style="color:var(--pri)">🔒 КУБ + ✏️ ручн.</b> <b>ЗП Стройрек</b> — блок КУБ (авто) + блок ручной (оф. ЗП), без задвоений</span>
+        <span><span class="auto-lock-bdg">🔒 авто из Фирмы</span> <b>Покупки Стройрек</b> — 100% авто из «Через фирму»</span>
+        <span><span class="auto-lock-bdg is-amb">🔒 авто из КУБ</span> <b>Компенсация НДС</b> — рядом с покупками, входит в общий итог</span>
+        <span><b style="color:var(--pri)">🔒 КУБ + ✏️ ручн.</b> <b>ЗП Стройрек</b> — без задвоений</span>
         <span><b style="color:var(--pri)">∑ Зарплата</b> — Покупки Стройрек + ЗП Стройрек</span>
-        <span><span class="auto-lock-bdg is-amb">🔒 авто из КУБ</span> <b>Компенсация НДС</b> — отдельно от 100%</span>
       </div>
       <div class="twrap">
         <table class="tbl-matrix">
@@ -4076,12 +4056,8 @@ function renderIncomes() {
                 const sm = getIncomeColSourceMeta(c);
                 return `<th class="tr" title="${esc(sm.tip)}">${esc(c.label)}<span class="inc-src ${sm.kind}">${sm.badge}</span></th>`;
               }).join('')}
-              <th class="tr col-calc" title="Считается автоматически: сумма столбцов Севы (Покупки + ЗП + Прибыль), без НДС">Итого Сева<span class="inc-src calc">∑ авто</span></th>
-              <th class="tr col-calc" title="Считается автоматически: все основные доходы месяца (без Компенсации НДС)">Итого доходы<span class="inc-src calc">∑ без НДС</span></th>
-              ${vatCol ? `
-                <th class="tr col-vat-sep" title="${esc(getIncomeColSourceMeta(vatCol).tip)}">${esc(vatCol.label)}<span class="inc-src vat">${getIncomeColSourceMeta(vatCol).badge}</span></th>
-                <th class="tr col-vat-tot" title="Справочно: Итого доходы + Компенсация НДС">Всего с НДС<span class="inc-src vat">∑ справочно</span></th>
-              ` : ''}
+              <th class="tr col-calc" title="Считается автоматически: Покупки Стройрек + Компенсация НДС + ЗП Стройрек + Прибыль Стройрек">Итого Сева<span class="inc-src calc">∑ авто</span></th>
+              <th class="tr col-calc" title="Считается автоматически: сумма абсолютно всех доходов месяца (включая Покупки фирмы, Компенсацию НДС и Прибыль)">Итого доходы<span class="inc-src calc">∑ все доходы</span></th>
             </tr>
           </thead>
           <tbody>
@@ -4089,11 +4065,9 @@ function renderIncomes() {
               const mFb = firmBuyInfoByMonth[m.month];
               const mZp = zpInfoByMonth[m.month];
               const mSal = hasSalaryPair ? round2(mFb.value + mZp.total) : 0;
-              const mSeva = round2(regCols.filter(c => c.group === 'seva').reduce((a, c) => a + getCellEffVal(m.month, c.key), 0));
-              const mReg = round2(regCols.reduce((a, c) => a + getCellEffVal(m.month, c.key), 0));
+              const mSeva = round2(cols.filter(isSevaCol).reduce((a, c) => a + getCellEffVal(m.month, c.key), 0));
+              const mAll = round2(cols.reduce((a, c) => a + getCellEffVal(m.month, c.key), 0));
               const mVatInfo = vatCol ? vatInfoByMonth[m.month] : null;
-              const mVat = mVatInfo ? mVatInfo.value : 0;
-              const mGrand = round2(mReg + mVat);
 
               const renderEditableCell = (c, extraCls = '') => {
                 if (c.key === 'firm_buy') {
@@ -4161,46 +4135,30 @@ function renderIncomes() {
                   }
                   return renderEditableCell(dc.col);
                 }).join('')}
-                <td class="tr b money col-calc" title="Авторасчёт: сумма столбцов Севы (без НДС)">${fmtNum(mSeva)}</td>
-                <td class="tr b money pos col-calc" title="Авторасчёт: все доходы месяца без Компенсации НДС">${fmtNum(mReg)}</td>
-                ${vatCol ? `
-                  ${renderEditableCell(vatCol, 'col-vat-sep')}
-                  <td class="tr b money col-vat-tot" title="Справочно: Доходы (${fmtNum(mReg)}) + Компенсация НДС (${fmtNum(mVat)})">${fmtNum(mGrand)}</td>
-                ` : ''}
+                <td class="tr b money col-calc" title="Авторасчёт: Покупки + НДС + ЗП + Прибыль">${fmtNum(mSeva)}</td>
+                <td class="tr b money pos col-calc" title="Авторасчёт: сумма всех доходов месяца (включая НДС, прибыль и покупки)">${fmtNum(mAll)}</td>
               </tr>`;
             }).join('')}
             <tr style="border-top:2px solid var(--brd);background:var(--alt)">
               <td class="b">Итого, ₽</td>
               ${displayCols.map(dc => {
                 if (dc.type === 'salary') return `<td class="tr b money col-calc-sal" style="color:var(--pri)">${fmtNum(salarySum)}</td>`;
-                return `<td class="tr b money">${fmtNum(colSums[dc.col.key] || 0)}</td>`;
+                return `<td class="tr b money" style="${dc.col.key==='vat_comp'?'color:var(--amb)':''}">${fmtNum(colSums[dc.col.key] || 0)}</td>`;
               }).join('')}
               <td class="tr b money col-calc">${fmtNum(sevaSum)}</td>
-              <td class="tr b money pos col-calc">${fmtNum(regTotal)}</td>
-              ${vatCol ? `
-                <td class="tr b money col-vat-sep" style="color:var(--amb)">${fmtNum(vatSum)}</td>
-                <td class="tr b money col-vat-tot">${fmtNum(grandTotal)}</td>
-              ` : ''}
+              <td class="tr b money pos col-calc">${fmtNum(allTotal)}</td>
             </tr>
             <tr style="background:var(--alt)">
               <td class="mut">Доля, %</td>
               ${buildCombinedFooterCells('pct')}
               <td class="tr mut b col-calc">${sevaPct.toFixed(1)}%</td>
               <td class="tr mut b col-calc">100%</td>
-              ${vatCol ? `
-                <td class="tr mut col-vat-sep" title="Компенсация НДС отделена от 100% основных доходов${regTotal && vatSum ? ` (+${(vatSum/regTotal*100).toFixed(1)}% сверх доходов)` : ''}">отд.${regTotal && vatSum ? ` (+${(vatSum/regTotal*100).toFixed(1)}%)` : ''}</td>
-                <td class="tr mut col-vat-tot">—</td>
-              ` : ''}
             </tr>
             <tr style="background:var(--alt);border-top:1px dashed var(--brd)">
               <td class="b" title="Среднее значение за месяц (деление итога на ${avgMonths} мес.)">Среднее / мес., ₽</td>
               ${buildCombinedFooterCells('avg')}
               <td class="tr b money col-calc">${fmtNum(sevaSum / avgMonths)}</td>
-              <td class="tr b money pos col-calc">${fmtNum(regTotal / avgMonths)}</td>
-              ${vatCol ? `
-                <td class="tr b money col-vat-sep" style="color:var(--amb)">${fmtNum(vatSum / avgMonths)}</td>
-                <td class="tr money col-vat-tot">${fmtNum(grandTotal / avgMonths)}</td>
-              ` : ''}
+              <td class="tr b money pos col-calc">${fmtNum(allTotal / avgMonths)}</td>
             </tr>
           </tbody>
         </table>
@@ -4208,7 +4166,7 @@ function renderIncomes() {
     </div>
 
     <div class="card">
-      <div class="chead"><div class="ctitle">Динамика доходов (без НДС) 2017–${years[years.length-1]} (нажмите на столбец для выбора года)</div></div>
+      <div class="chead"><div class="ctitle">Динамика доходов (все доходы) 2017–${years[years.length-1]} (нажмите на столбец для выбора года)</div></div>
       <div style="overflow-x:auto">
         <svg viewBox="0 0 ${svgW} ${svgH}" style="width:100%;max-width:740px;height:auto;display:block">${barsSvg}</svg>
       </div>
@@ -6840,18 +6798,19 @@ function buildAnalyticsYearData(yearStr) {
   const rows = [];
   for (let m = 1; m <= 12; m++) {
     const ym = `${yearStr}-${String(m).padStart(2, '0')}`;
-    const incClean = getIncomeMonthTotal(yearStr, m, false);
+    const incTotal = getIncomeMonthTotal(yearStr, m, true);
     const incVat = getIncomeMonthVat(yearStr, m);
     const incSalary = getIncomeMonthSalary(yearStr, m);
     const b = budMonths ? budMonths[m - 1] : null;
     const budInflow = b ? b.totalInflow : 0;
     const mandatory = b ? b.mandatoryTotal : 0;
     const everyday = b ? b.expensesTotal : 0;
-    const totalExp = b ? round2(b.mandatoryTotal + b.expensesTotal) : 0;
-    const netExp = b ? round2(b.mandatoryTotal + b.netExpenses) : 0;
+    const firmOther = b ? (b.firmOtherTotal || 0) : 0;
+    const totalExp = b ? b.allExpensesTotal : 0;
+    const netExp = b ? round2(b.mandatoryTotal + b.netExpenses + firmOther) : 0;
     const netMonth = b ? b.netMonth : 0;
     const endBalance = b ? b.endBalance : null;
-    const effIncome = incClean || (b ? b.incomeGeneral : 0);
+    const effIncome = incTotal || (b ? b.incomeGeneral : 0);
 
     const snapPack = snapByYm[ym] || null;
     let handRub = null, handFx = null, handTotal = null, snapNum = null, snapDate = null;
@@ -6871,8 +6830,8 @@ function buildAnalyticsYearData(yearStr) {
 
     rows.push({
       month: m, ym,
-      incClean, incVat, incSalary, effIncome,
-      budInflow, mandatory, everyday, totalExp, netExp, netMonth, endBalance,
+      incTotal, incVat, incSalary, effIncome,
+      budInflow, mandatory, everyday, firmOther, totalExp, netExp, netMonth, endBalance,
       hasSnap: !!snapPack, snapCount: snapCountByYm[ym] || 0,
       snapNum, snapDate, handRub, handFx, handTotal,
       diffRub, diffTotal
@@ -6896,16 +6855,17 @@ function renderAnalytics() {
   const basisLabel = basis === 'total' ? 'Весь капитал (с вал.)' : 'Рубли на руках';
 
   const { rows, hasBudget } = buildAnalyticsYearData(yr);
-  const totIncClean = round2(rows.reduce((a, r) => a + r.incClean, 0));
+  const totIncAll = round2(rows.reduce((a, r) => a + r.incTotal, 0));
   const totIncVat = round2(rows.reduce((a, r) => a + r.incVat, 0));
   const totSalary = round2(rows.reduce((a, r) => a + r.incSalary, 0));
   const totMand = round2(rows.reduce((a, r) => a + r.mandatory, 0));
   const totEvery = round2(rows.reduce((a, r) => a + r.everyday, 0));
+  const totFirmOth = round2(rows.reduce((a, r) => a + (r.firmOther || 0), 0));
   const totExp = round2(rows.reduce((a, r) => a + r.totalExp, 0));
   const totNetExp = round2(rows.reduce((a, r) => a + r.netExp, 0));
   const totNetBud = round2(rows.reduce((a, r) => a + r.netMonth, 0));
-  const salaryPct = totIncClean > 0 ? (totSalary / totIncClean * 100) : 0;
-  const activeMonths = rows.filter(r => r.incClean > 0 || r.totalExp > 0 || r.budInflow > 0).length || 12;
+  const salaryPct = totIncAll > 0 ? (totSalary / totIncAll * 100) : 0;
+  const activeMonths = rows.filter(r => r.incTotal > 0 || r.totalExp > 0 || r.budInflow > 0).length || 12;
   const lastBudRow = [...rows].reverse().find(r => r.budInflow > 0 || r.totalExp > 0) || rows[11];
   const yearEndBudBal = hasBudget && lastBudRow ? lastBudRow.endBalance : null;
 
@@ -7034,10 +6994,9 @@ function renderAnalytics() {
     const palette = ['#10b981', '#8b5cf6', '#06b6d4', '#ec4899', '#64748b', '#14b8a6'];
     let pIdx = 0;
     for (const c of iCols) {
-      if (c.key === 'vat_comp') continue;
       if (hasSal && (c.key === 'firm_buy' || c.key === 'firm_zp')) continue;
       const v = cSum(c.key);
-      if (v !== 0) incBreakdown.push({ label: c.label, sub: '', val: v, color: palette[pIdx++ % palette.length] });
+      if (v !== 0) incBreakdown.push({ label: c.label, sub: '', val: v, color: c.key === 'vat_comp' ? '#d97706' : palette[pIdx++ % palette.length] });
     }
     incBreakdown.sort((a, b) => b.val - a.val);
   }
@@ -7057,6 +7016,8 @@ function renderAnalytics() {
         const nm = ex.category || 'Повседневные';
         expCatMap[nm] = round2((expCatMap[nm] || 0) + (Number(ex.amount) || 0));
       }
+      const fOth = getFirmAutoExpensesForMonth(yr, m).other;
+      if (fOth > 0) expCatMap['🏢 Покупки со счёта фирмы'] = round2((expCatMap['🏢 Покупки со счёта фирмы'] || 0) + fOth);
     }
   }
   const expBreakdown = Object.entries(expCatMap)
@@ -7071,12 +7032,12 @@ function renderAnalytics() {
     .sort((a, b) => String(a.date).localeCompare(String(b.date)) || ((a.num || 0) - (b.num || 0)));
 
   const multiYearRows = years.map(y => {
-    const yInc = round2(Array.from({ length: 12 }, (_, i) => getIncomeMonthTotal(y, i + 1, false)).reduce((a, b) => a + b, 0));
+    const yInc = round2(Array.from({ length: 12 }, (_, i) => getIncomeMonthTotal(y, i + 1, true)).reduce((a, b) => a + b, 0));
     const yVat = round2(Array.from({ length: 12 }, (_, i) => getIncomeMonthVat(y, i + 1)).reduce((a, b) => a + b, 0));
     const ySal = round2(Array.from({ length: 12 }, (_, i) => getIncomeMonthSalary(y, i + 1)).reduce((a, b) => a + b, 0));
     const hasB = !!(STATE.db.budget && STATE.db.budget[y]);
     const bMs = hasB ? computeBudgetYear(y) : null;
-    const yExp = bMs ? round2(bMs.reduce((a, x) => a + x.mandatoryTotal + x.expensesTotal, 0)) : null;
+    const yExp = bMs ? round2(bMs.reduce((a, x) => a + x.allExpensesTotal, 0)) : null;
     const yEndBal = bMs ? bMs[11].endBalance : null;
     const ySnaps = allSnaps.filter(s => String(s.date).startsWith(y + '-'));
     const yLastSnap = ySnaps.length ? ySnaps[ySnaps.length - 1] : null;
@@ -7109,14 +7070,14 @@ function renderAnalytics() {
 
     <div class="kpis">
       <div class="kpi hi">
-        <div class="klbl">Доходы за ${esc(yr)} (без НДС)</div>
-        <div class="kval money pos">${fmtRub(totIncClean)}</div>
-        <div class="ksub">${totSalary ? `Зарплата: ${fmtRub(totSalary)} (${salaryPct.toFixed(1)}%)` : `Ср. ${fmtRub(totIncClean/activeMonths)}/мес`}${totIncVat ? ` • НДС: ${fmtRub(totIncVat)}` : ''}</div>
+        <div class="klbl">Все доходы за ${esc(yr)}</div>
+        <div class="kval money pos">${fmtRub(totIncAll)}</div>
+        <div class="ksub">${totSalary ? `Зарплата: ${fmtRub(totSalary)} (${salaryPct.toFixed(1)}%)` : `Ср. ${fmtRub(totIncAll/activeMonths)}/мес`}${totIncVat ? ` • в т.ч. НДС: ${fmtRub(totIncVat)}` : ''}</div>
       </div>
       <div class="kpi">
         <div class="klbl">Расходы за ${esc(yr)} (Бюджет)</div>
         <div class="kval money neg">${hasBudget ? fmtRub(totExp) : '—'}</div>
-        <div class="ksub">${hasBudget ? `Обяз. ${fmtRub(totMand)} + Повс. ${fmtRub(totEvery)} (чист. ${fmtRub(totNetExp)})` : 'Нет данных Бюджета за этот год'}</div>
+        <div class="ksub">${hasBudget ? `Обяз. ${fmtRub(totMand)} + Повс. ${fmtRub(totEvery)}${totFirmOth ? ` + Фирма ${fmtRub(totFirmOth)}` : ''}` : 'Нет данных Бюджета за этот год'}</div>
       </div>
       <div class="kpi">
         <div class="klbl">Остаток Бюджета (${esc(yr)})</div>
@@ -7162,7 +7123,7 @@ function renderAnalytics() {
       <div class="chead">
         <div class="ctitle">📊 Доходы vs Расходы vs Итог месяца (${esc(yr)})</div>
         <div style="font-size:12px;display:flex;flex-wrap:wrap;gap:10px">
-          <span style="color:#10b981;font-weight:700">▮ Доходы (без НДС)</span>
+          <span style="color:#10b981;font-weight:700">▮ Все доходы</span>
           <span style="color:#f87171;font-weight:700">▮ Расходы</span>
           <span style="color:#3b82f6;font-weight:700">● Итог месяца (Бюджет)</span>
         </div>
@@ -7188,7 +7149,7 @@ function renderAnalytics() {
           <thead>
             <tr>
               <th>Месяц</th>
-              <th class="tr">Доходы (без НДС)</th>
+              <th class="tr">Все доходы</th>
               <th class="tr">Зарплата (Пок.+ЗП)</th>
               <th class="tr">Расходы</th>
               <th class="tr" title="Доходы месяца минус все расходы за этот месяц">Итог мес.</th>
@@ -7207,7 +7168,7 @@ function renderAnalytics() {
                 : 'Нет снимка или данных Бюджета за этот месяц';
               return `<tr>
                 <td class="b">${MONTHS_RU[r.month - 1]}</td>
-                <td class="tr money" title="${r.incVat ? `Компенсация НДС отдельно: ${fmtRub(r.incVat)}` : ''}">${r.incClean ? fmtNum(r.incClean) : '<span class="mut">—</span>'}${r.incVat ? `<div class="mut" style="font-size:10px">+НДС ${fmtCompactRub(r.incVat)}</div>` : ''}</td>
+                <td class="tr money" title="${r.incVat ? `Включая Компенсацию НДС: ${fmtRub(r.incVat)}` : ''}">${r.incTotal ? fmtNum(r.incTotal) : '<span class="mut">—</span>'}</td>
                 <td class="tr money" style="color:var(--pri)">${r.incSalary ? fmtNum(r.incSalary) : '<span class="mut">—</span>'}</td>
                 <td class="tr money">${r.totalExp ? fmtNum(r.totalExp) : '<span class="mut">—</span>'}</td>
                 <td class="tr money b ${r.netMonth>0?'pos':(r.netMonth<0?'neg':'mut')}">${hasBudget && (r.budInflow || r.totalExp) ? ((r.netMonth>0?'+':'') + fmtNum(r.netMonth)) : '—'}</td>
@@ -7219,7 +7180,7 @@ function renderAnalytics() {
             }).join('')}
             <tr style="border-top:2px solid var(--brd);background:var(--alt)">
               <td class="b">Итого за ${esc(yr)}</td>
-              <td class="tr b money pos">${fmtNum(totIncClean)}</td>
+              <td class="tr b money pos">${fmtNum(totIncAll)}</td>
               <td class="tr b money" style="color:var(--pri)">${fmtNum(totSalary)}</td>
               <td class="tr b money neg">${hasBudget ? fmtNum(totExp) : '—'}</td>
               <td class="tr b money ${totNetBud>=0?'pos':'neg'}">${hasBudget ? ((totNetBud>=0?'+':'') + fmtNum(totNetBud)) : '—'}</td>
@@ -7230,11 +7191,11 @@ function renderAnalytics() {
             </tr>
             <tr style="background:var(--alt);border-top:1px dashed var(--brd)">
               <td class="b">Среднее / мес. (${activeMonths} м.)</td>
-              <td class="tr money">${fmtNum(totIncClean / activeMonths)}</td>
+              <td class="tr money">${fmtNum(totIncAll / activeMonths)}</td>
               <td class="tr money b" style="color:var(--pri)">${fmtNum(totSalary / activeMonths)} <span class="mut" style="font-size:11px">(${salaryPct.toFixed(1)}%)</span></td>
               <td class="tr money">${hasBudget ? fmtNum(totExp / activeMonths) : '—'}</td>
               <td class="tr money ${totNetBud>=0?'pos':'neg'}">${hasBudget ? ((totNetBud>=0?'+':'') + fmtNum(totNetBud / activeMonths)) : '—'}</td>
-              <td colspan="4" class="mut" style="font-size:11.5px">${totIncVat ? `Компенсация НДС отдельно: <b class="money">${fmtRub(totIncVat)}</b> (ср. ${fmtRub(totIncVat/activeMonths)}/мес)` : ''}</td>
+              <td colspan="4" class="mut" style="font-size:11.5px">${totIncVat ? `В т.ч. Компенсация НДС: <b class="money">${fmtRub(totIncVat)}</b> (ср. ${fmtRub(totIncVat/activeMonths)}/мес)` : ''}</td>
             </tr>
           </tbody>
         </table>
@@ -7244,10 +7205,10 @@ function renderAnalytics() {
     <!-- STRUCTURE CARDS -->
     <div class="g2">
       <div class="card">
-        <div class="chead"><div class="ctitle">💰 Структура доходов (${esc(yr)}, без НДС)</div></div>
+        <div class="chead"><div class="ctitle">💰 Структура всех доходов (${esc(yr)})</div></div>
         <div class="an-bars">
           ${incBreakdown.length ? incBreakdown.map(it => {
-            const pct = totIncClean > 0 ? (it.val / totIncClean * 100) : 0;
+            const pct = totIncAll > 0 ? (it.val / totIncAll * 100) : 0;
             return `<div class="an-bar-row">
               <div class="an-bar-top">
                 <span class="b">${esc(it.label)}${it.sub ? `<span class="mut" style="font-weight:400;font-size:11.5px"> (${esc(it.sub)})</span>` : ''}</span>
@@ -7256,11 +7217,6 @@ function renderAnalytics() {
               <div class="an-bar-track"><div class="an-bar-fill" style="width:${Math.min(100, Math.max(1, pct)).toFixed(1)}%;background:${it.color}"></div></div>
             </div>`;
           }).join('') : '<div class="mut">Нет данных по доходам за выбранный год</div>'}
-          ${totIncVat ? `
-            <div class="day-auto-row" style="margin-top:4px;border-color:rgba(217,119,6,.45);background:var(--ambs)">
-              <span class="b" style="color:var(--amb)">Компенсация НДС <span class="auto-lock-bdg is-amb" style="margin-left:4px">🔒 авто из «Сейф КУБ»</span></span>
-              <span class="money b" style="color:var(--amb)">${fmtRub(totIncVat)} <span class="mut" style="font-weight:500;font-size:11.5px">(ср. ${fmtRub(totIncVat / activeMonths)}/мес)</span></span>
-            </div>` : ''}
         </div>
       </div>
 
@@ -7269,7 +7225,7 @@ function renderAnalytics() {
         <div class="an-bars">
           ${expBreakdown.length ? expBreakdown.map(([nm, val], idx) => {
             const pct = totExp > 0 ? (val / totExp * 100) : 0;
-            const col = nm.startsWith('Обяз.:') ? '#f59e0b' : (idx === 0 ? '#ef4444' : '#64748b');
+            const col = nm.startsWith('🏢') ? '#2563eb' : (nm.startsWith('Обяз.:') ? '#f59e0b' : (idx === 0 ? '#ef4444' : '#64748b'));
             return `<div class="an-bar-row">
               <div class="an-bar-top">
                 <span class="b">${esc(nm)}</span>
@@ -7278,14 +7234,6 @@ function renderAnalytics() {
               <div class="an-bar-track"><div class="an-bar-fill" style="width:${Math.min(100, Math.max(1, pct)).toFixed(1)}%;background:${col}"></div></div>
             </div>`;
           }).join('') : '<div class="mut">Нет данных по расходам Бюджета за выбранный год</div>'}
-          ${(() => {
-            const yrFirmOth = round2(Array.from({ length: 12 }, (_, i) => getFirmAutoExpensesForMonth(yr, i + 1).other).reduce((a, b) => a + b, 0));
-            if (!yrFirmOth) return '';
-            return `<div class="day-auto-row" style="margin-top:4px">
-              <span class="b" style="color:var(--pri)">🏢 Покупки со счёта фирмы <span class="auto-lock-bdg" style="margin-left:4px">🔒 авто из «Через фирму»</span></span>
-              <span class="money b" style="color:var(--pri)">${fmtRub(yrFirmOth)} <span class="mut" style="font-weight:500;font-size:11.5px">(всего с фирмой: ${fmtRub(round2(totExp + yrFirmOth))})</span></span>
-            </div>`;
-          })()}
         </div>
       </div>
     </div>
@@ -7298,9 +7246,9 @@ function renderAnalytics() {
           <thead>
             <tr>
               <th>Год</th>
-              <th class="tr">Доходы (без НДС)</th>
+              <th class="tr">Все доходы</th>
               <th class="tr">Зарплата (Пок.+ЗП)</th>
-              <th class="tr">Компенс. НДС</th>
+              <th class="tr">В т.ч. НДС</th>
               <th class="tr">Расходы (Бюдж.)</th>
               <th class="tr">Остаток Бюджета</th>
               <th class="tr">Рубли (посл. снимок)</th>
@@ -7348,7 +7296,7 @@ function renderAnalytics() {
         ${r.incSalary ? `<span>Зарплата: <b class="money" style="color:var(--pri)">${fmtRub(r.incSalary)}</b></span>` : ''}
         <span>Расходы: <b class="money neg">${fmtRub(r.totalExp)}</b></span>
         <span>Итог мес.: <b class="money ${r.netMonth>=0?'pos':'neg'}">${r.netMonth>=0?'+':''}${fmtRub(r.netMonth)}</b></span>
-        ${r.incVat ? `<span style="color:var(--amb)">+НДС: <b class="money">${fmtRub(r.incVat)}</b></span>` : ''}
+        ${r.incVat ? `<span style="color:var(--amb)">в т.ч. НДС: <b class="money">${fmtRub(r.incVat)}</b></span>` : ''}
       </span>`;
   };
   const defIdx1 = rows.reduce((best, r, i) => (r.effIncome > 0 || r.totalExp > 0) ? i : best, 0);
@@ -9355,7 +9303,7 @@ function renderSettings() {
   $('mainView').innerHTML = `
     <div class="phead">
       <div>
-        <div class="ptitle">⚙️ Настройки, автономность и защита <span class="bdg bdg-b" style="vertical-align:middle">v4.17</span></div>
+        <div class="ptitle">⚙️ Настройки, автономность и защита <span class="bdg bdg-b" style="vertical-align:middle">v4.18</span></div>
         <div class="mut" style="font-size:12px">Локальная работа без интернета, облако Dropbox, экспорт Excel и смена мастер-пароля</div>
       </div>
     </div>
