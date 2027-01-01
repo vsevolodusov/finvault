@@ -532,7 +532,7 @@ tr.row-auto-locked.is-grn td:first-child{box-shadow:inset 3px 0 0 var(--grn)}
   <div class="lock-box">
     <div class="lock-top">
       <div class="lock-ico">₽</div>
-      <div><div style="font-size:20px;font-weight:800">FinVault</div><div style="font-size:12px;color:#94a3b8">Единая зашифрованная база • AES-256-GCM • v4.25</div></div>
+      <div><div style="font-size:20px;font-weight:800">FinVault</div><div style="font-size:12px;color:#94a3b8">Единая зашифрованная база • AES-256-GCM • v4.26</div></div>
     </div>
     <div id="unlockView" class="hidden">
       <div id="quickUnlockBox" class="hidden" style="margin-bottom:10px">
@@ -3016,7 +3016,7 @@ function renderBudget() {
           `}
           <tr class="${kubMismatch?'row-mismatch':''}">
             <td class="${kubMismatch?'neg b':''}">Возвраты Стройрек${kubMismatch ? ` <span class="bdg bdg-r" title="Расхождение с суммой «Авто / поездки» в Сейфе КУБ за этот месяц">≠ Сейф КУБ (${kubDiff>0?'+':''}${fmtNum(kubDiff)})</span>` : ''}${curF.returnsFirm ? `<div class="mut" style="font-size:11px;font-weight:400">=${esc(curF.returnsFirm)}</div>` : ''}</td>
-            <td class="tr money ${kubMismatch?'neg b':''}">${fmtRub(cur.returnsFirm)}</td>
+            <td class="tr money ${kubMismatch?'neg b':''}" style="white-space:nowrap">${fmtRub(cur.returnsFirm)} <button type="button" id="bEditRetFirm" class="btn btn-xs btn-out" style="margin-left:4px" title="Просмотр записей возвратов, переход по датам и правка / обнуление">✏️</button></td>
           </tr>
           <tr class="${kubMismatch?'row-mismatch-sub':'row-auto-locked'}">
             <td style="font-size:12px" title="Подтягивается автоматически из «Сейф КУБ → Авто / поездки» (недоступно для редактирования здесь)">
@@ -3029,7 +3029,7 @@ function renderBudget() {
               <button type="button" class="btn btn-xs btn-out" id="bGoKubAuto" style="margin-left:3px" title="Открыть родительский раздел «Сейф КУБ»">↗</button>
             </td>
           </tr>
-          <tr><td>Возвраты магазины / покупки${curF.returnsShop ? `<div class="mut" style="font-size:11px">=${esc(curF.returnsShop)}</div>` : ''}</td><td class="tr money">${fmtRub(cur.returnsShop)}</td></tr>
+          <tr><td>Возвраты магазины / покупки${curF.returnsShop ? `<div class="mut" style="font-size:11px">=${esc(curF.returnsShop)}</div>` : ''}</td><td class="tr money" style="white-space:nowrap">${fmtRub(cur.returnsShop)} <button type="button" id="bEditRetShop" class="btn btn-xs btn-out" style="margin-left:4px" title="Просмотр записей возвратов, переход по датам и правка / обнуление">✏️</button></td></tr>
           <tr class="${!isManualPrev ? 'row-auto-locked' : ''}"><td>Остаток прошлого месяца ${isManualPrev ? '<span class="bdg">ручн.</span>' : '<span class="auto-lock-bdg">🔒 автоперенос</span>'}${isManualPrev && curF.prevBalanceOverride ? `<div class="mut" style="font-size:11px">=${esc(curF.prevBalanceOverride)}</div>` : ''}</td><td class="tr money ${cur.prevBalance>=0?'pos':'neg'}" style="white-space:nowrap">${fmtRub(cur.prevBalance)} <button type="button" id="bEditPrevRow" class="btn btn-xs btn-out" style="margin-left:4px" title="Обнулить, выровнять по деньгам на руках или задать вручную">✏️</button></td></tr>
           <tr style="border-top:2px solid var(--brd)"><td class="b">Итого доступно в месяце</td><td class="tr b money">${fmtRub(cur.totalAvailable)}</td></tr>
         </table>
@@ -3286,6 +3286,8 @@ function renderBudget() {
 
   $('bEditInc').onclick = () => openBudgetIncomeModal(cur);
   if ($('bEditPrevRow')) $('bEditPrevRow').onclick = () => openBudgetIncomeModal(cur);
+  if ($('bEditRetFirm')) $('bEditRetFirm').onclick = () => openBudgetReturnsModal(cur, 'firm');
+  if ($('bEditRetShop')) $('bEditRetShop').onclick = () => openBudgetReturnsModal(cur, 'shop');
   $('bAddMand').onclick = () => openMandatoryModal(cur, null);
   $('bAddExp').onclick = $('bAddExp2').onclick = () => openBudgetExpenseModal(cur, null);
 
@@ -3412,6 +3414,183 @@ function openBudgetIncomeModal(cur) {
       await saveVault(); close(); renderBudget();
       toast($('biUseOvr').checked ? `Остаток на начало месяца задан: ${fmtRub(cur.rec.prevBalanceOverride)}` : 'Включён автоперенос остатка');
     };
+  });
+}
+
+function openBudgetReturnsModal(cur, kind = 'shop') {
+  const isFirm = kind === 'firm';
+  const field = isFirm ? 'returnsFirm' : 'returnsShop';
+  const target = isFirm ? 'ret:firm' : 'ret:shop';
+  const label = isFirm ? 'Возвраты Стройрек' : 'Возвраты магазины / покупки';
+  const yr = STATE.budgetYear;
+  const mNum = cur.month;
+  const ym = `${yr}-${String(mNum).padStart(2, '0')}`;
+  const prefDate = `${ym}-01`;
+  const today = todayIso();
+  const defaultOpenDate = today.startsWith(ym + '-') ? today : prefDate;
+
+  const renderContent = (close) => {
+    const curVal = round2(Number(cur.rec[field]) || 0);
+    const curFormula = (cur.rec.formulas && cur.rec.formulas[field]) || '';
+
+    const dList = (STATE.db.dailyIncomes || [])
+      .filter(d => d && d.target === target && toIsoDateStr(d.date).startsWith(ym + '-'))
+      .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+    const dailySum = round2(dList.reduce((a, x) => a + (Number(x.amount) || 0), 0));
+
+    const kubItems = isFirm
+      ? (STATE.db.kubSafe || [])
+          .filter(x => getKubItemYm(x) === ym && Number(x.expense) > 0 && x.category === 'Авто / поездки')
+          .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')))
+      : [];
+    const kubSum = round2(kubItems.reduce((a, x) => a + (Number(x.expense) || 0), 0));
+
+    const expectedSum = round2(dailySum + (isFirm ? kubSum : 0));
+    const legacyRem = round2(curVal - expectedSum);
+
+    const host = $('brBody');
+    if (!host) return;
+    host.innerHTML = `
+      ${isFirm ? `
+        <div style="margin-bottom:10px;padding:9px 11px;border-radius:9px;background:rgba(37,99,235,.07);border:1px dashed rgba(37,99,235,.4);font-size:12.5px">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:5px">
+            <span class="b">🔐 Сейф КУБ → «Авто / поездки» (${kubItems.length} оп.):</span>
+            <span class="money b" style="color:var(--pri)">${fmtRub(kubSum)}</span>
+          </div>
+          ${kubItems.length
+            ? kubItems.map(k => `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:3px 0;border-top:1px dashed var(--brd);font-size:12px">
+                <span><b>${esc(k.date)}</b> — ${esc(k.desc || 'Авто')}${k.formula ? ` <span class="mut">(=${esc(k.formula)})</span>` : ''}</span>
+                <span style="white-space:nowrap"><span class="money b">${fmtRub(k.expense)}</span> <button type="button" class="btn btn-xs btn-out" data-br-day="${esc(k.date)}" data-br-sec="kub" style="margin-left:4px" title="Открыть дату в «Ввод за дату»">📅</button></span>
+              </div>`).join('')
+            : '<div class="mut" style="font-size:12px">Поездок «Авто / поездки» в Сейфе КУБ за этот месяц нет</div>'}
+        </div>` : ''}
+
+      <div style="margin-bottom:10px;padding:9px 11px;border-radius:9px;background:var(--alt);border:1px solid var(--brd);font-size:12.5px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:5px">
+          <span class="b">📅 Записи из «Ввод за дату» (${dList.length} шт.):</span>
+          <span class="money b">${fmtRub(dailySum)}</span>
+        </div>
+        ${dList.length
+          ? dList.map(d => `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:3px 0;border-top:1px dashed var(--brd);font-size:12px">
+              <span><b>${esc(d.date)}</b>${d.desc ? ' — ' + esc(d.desc) : ''}${d.formula ? ` <span class="mut">(=${esc(d.formula)})</span>` : ''}</span>
+              <span style="white-space:nowrap">
+                <span class="money b">${fmtRub(d.amount)}</span>
+                <button type="button" class="btn btn-xs btn-out" data-br-day="${esc(d.date)}" data-br-sec="incomes" style="margin-left:4px" title="Открыть дату в «Ввод за дату»">📅</button>
+                <button type="button" class="btn btn-xs btn-out" data-br-del="${esc(d.id)}" style="margin-left:2px;color:var(--red)" title="Удалить эту запись и вычесть из суммы месяца">🗑</button>
+              </span>
+            </div>`).join('')
+          : '<div class="mut" style="font-size:12px">Отдельных записей по датам за этот месяц нет</div>'}
+      </div>
+
+      ${Math.abs(legacyRem) > 0.005 ? `
+        <div style="margin-bottom:10px;padding:8px 10px;border-radius:8px;background:var(--ambs);border:1px solid rgba(217,119,6,.38);font-size:12px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+          <span>Архивный / ручной остаток (без привязки к дате): <b class="money">${legacyRem >= 0 ? '' : '−'}${fmtRub(Math.abs(legacyRem))}</b></span>
+          <button type="button" id="brMigrateLegacy" class="btn btn-out btn-xs" title="Создать запись на ${esc(prefDate)} в «Ввод за дату», чтобы сумма стала привязана к дате">🔄 В «Ввод за дату»</button>
+        </div>` : ''}
+
+      <div style="font-size:12px;color:var(--mut);margin-bottom:6px">Быстрая правка итоговой суммы за ${MONTHS_RU[mNum - 1]} ${esc(yr)}:</div>
+      <div class="pgrid" style="margin-bottom:8px">
+        <button type="button" id="brSetZero" class="pbtn" title="Установить сумму «${esc(label)}» = 0 ₽">0️⃣ Обнулить (0 ₽)</button>
+        ${(dList.length > 0 || (isFirm && kubSum > 0)) && Math.abs(curVal - expectedSum) > 0.005 ? `<button type="button" id="brSyncItems" class="pbtn" style="border-color:var(--grn);color:var(--grn)" title="Убрать архивный остаток и оставить только сумму по записям выше">🔗 По записям (${fmtNum(expectedSum)} ₽)</button>` : ''}
+        ${isFirm && kubSum > 0 && Math.abs(curVal - kubSum) > 0.005 && Math.abs(expectedSum - kubSum) > 0.005 ? `<button type="button" id="brSyncKub" class="pbtn" title="Подставить ровно сумму Сейфа КУБ">🔐 Только КУБ (${fmtNum(kubSum)} ₽)</button>` : ''}
+      </div>
+
+      <div class="fld">
+        <label for="brAmt">Итого «${esc(label)}» за месяц (поддерживает формулы + − * /)</label>
+        <input id="brAmt" class="inp" value="${esc(curFormula || curVal)}" placeholder="0">
+        <div id="brHint" class="chint"></div>
+      </div>
+
+      ${dList.length ? `
+        <label class="chk" id="brClearDailyWrap" style="margin-top:4px">
+          <input type="checkbox" id="brClearDaily">
+          <span>Также удалить записи из «Ввод за дату» за этот месяц (${dList.length} шт., на ${fmtRub(dailySum)})</span>
+        </label>` : ''}
+
+      <div class="mfoot" style="justify-content:space-between">
+        <button type="button" id="brGoDay" class="btn btn-out">📅 Ввод за дату</button>
+        <div style="display:flex;gap:8px">
+          <button type="button" id="brCancel" class="btn btn-out">Отмена</button>
+          <button type="button" id="brSave" class="btn btn-pri">💾 Сохранить</button>
+        </div>
+      </div>
+    `;
+
+    bindCalcPreview($('brAmt'), $('brHint'));
+
+    const setVal = (val, checkClearDaily = false) => {
+      $('brAmt').value = String(val);
+      $('brAmt').dispatchEvent(new Event('input'));
+      if ($('brClearDaily')) $('brClearDaily').checked = !!checkClearDaily;
+    };
+
+    $('brSetZero').onclick = () => setVal(0, dList.length > 0);
+    if ($('brSyncItems')) $('brSyncItems').onclick = () => setVal(expectedSum, false);
+    if ($('brSyncKub')) $('brSyncKub').onclick = () => setVal(kubSum, dList.length > 0);
+
+    host.querySelectorAll('[data-br-day]').forEach(btn => btn.onclick = () => {
+      close();
+      openDayEntryModal(btn.dataset.brDay, btn.dataset.brSec || 'incomes');
+    });
+
+    host.querySelectorAll('[data-br-del]').forEach(btn => btn.onclick = async () => {
+      const id = btn.dataset.brDel;
+      const rec = (STATE.db.dailyIncomes || []).find(x => x.id === id);
+      if (!rec) return;
+      if (!confirm(`Удалить возврат от ${rec.date} на ${fmtRub(rec.amount)}?`)) return;
+      STATE.db.dailyIncomes = (STATE.db.dailyIncomes || []).filter(x => x.id !== id);
+      applyDailyIncomeDelta(rec.date, target, -round2(Number(rec.amount) || 0), false);
+      await saveVault();
+      renderBudget();
+      renderContent(close);
+      toast(`Удалён возврат на ${fmtRub(rec.amount)}`);
+    });
+
+    if ($('brMigrateLegacy')) $('brMigrateLegacy').onclick = async () => {
+      if (!Array.isArray(STATE.db.dailyIncomes)) STATE.db.dailyIncomes = [];
+      STATE.db.dailyIncomes.push({
+        id: genId('dinc'),
+        date: prefDate,
+        amount: legacyRem,
+        target,
+        desc: `Перенесено из «${label}»`,
+        formula: ''
+      });
+      await saveVault();
+      renderBudget();
+      close();
+      openDayEntryModal(prefDate, 'incomes');
+      toast('Перенесено в «Ввод за дату» — можно отредактировать или удалить');
+    };
+
+    $('brGoDay').onclick = () => {
+      close();
+      openDayEntryModal(defaultOpenDate, 'incomes');
+    };
+    $('brCancel').onclick = close;
+    $('brSave').onclick = async () => {
+      const r = safeEvalMath($('brAmt').value);
+      if (!r.ok) { toast('Некорректная сумма или формула', 'err'); return; }
+      if (!cur.rec.formulas) cur.rec.formulas = {};
+      cur.rec[field] = r.value;
+      const expr = extractFormula($('brAmt').value);
+      if (expr) cur.rec.formulas[field] = expr;
+      else delete cur.rec.formulas[field];
+
+      if ($('brClearDaily') && $('brClearDaily').checked && dList.length) {
+        const rmIds = new Set(dList.map(x => x.id));
+        STATE.db.dailyIncomes = (STATE.db.dailyIncomes || []).filter(x => !rmIds.has(x.id));
+      }
+
+      await saveVault();
+      close();
+      renderBudget();
+      toast(`«${label}» сохранено: ${fmtRub(r.value)}`);
+    };
+  };
+
+  openModal(`✏️ ${label} — ${MONTHS_RU[mNum - 1]} ${yr}`, `<div id="brBody"></div>`, (close) => {
+    renderContent(close);
   });
 }
 
@@ -11117,7 +11296,7 @@ function renderSettings() {
   $('mainView').innerHTML = `
     <div class="phead">
       <div>
-        <div class="ptitle">⚙️ Настройки, автономность и защита <span class="bdg bdg-b" style="vertical-align:middle">v4.25</span></div>
+        <div class="ptitle">⚙️ Настройки, автономность и защита <span class="bdg bdg-b" style="vertical-align:middle">v4.26</span></div>
         <div class="mut" style="font-size:12px">Локальная работа без интернета, облако Dropbox, экспорт Excel и смена мастер-пароля</div>
       </div>
     </div>
