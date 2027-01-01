@@ -508,7 +508,7 @@ tr.row-auto-locked.is-grn td:first-child{box-shadow:inset 3px 0 0 var(--grn)}
   <div class="lock-box">
     <div class="lock-top">
       <div class="lock-ico">₽</div>
-      <div><div style="font-size:20px;font-weight:800">FinVault</div><div style="font-size:12px;color:#94a3b8">Единая зашифрованная база • AES-256-GCM • v4.20</div></div>
+      <div><div style="font-size:20px;font-weight:800">FinVault</div><div style="font-size:12px;color:#94a3b8">Единая зашифрованная база • AES-256-GCM • v4.21</div></div>
     </div>
     <div id="unlockView" class="hidden">
       <div id="quickUnlockBox" class="hidden" style="margin-bottom:10px">
@@ -1627,13 +1627,13 @@ function buildExcelWorkbookXml() {
   pushBuiltin('firm', 'Через_фирму', fRows);
   pushBuiltin('car', 'KIA_Sorento', cRows);
   pushBuiltin('savings', 'Накопления', sRows);
-  const aRows = [['Год','Месяц','Все доходы','Зарплата (Пок.+ЗП)','Компенс. НДС (в т.ч.)','Расходы (Бюджет)','Итог мес.','Остаток Бюджета','Рубли на руках','Всего капитал (с вал.)','Невязка (Рубли − Бюджет)']];
+  const aRows = [['Год','Месяц','Все доходы','Зарплата (Пок.+ЗП)','Компенс. НДС (в т.ч.)','Расходы (чистые)','Возвраты (в т.ч.)','Итог мес.','Остаток Бюджета','Рубли на руках','Всего капитал (с вал.)','Невязка (Рубли − Бюджет)']];
   const anYears = [...new Set([...Object.keys(db.budget || {}), ...Object.keys(db.incomes || {})])].sort();
   for (const yr of anYears) {
     const anData = buildAnalyticsYearData(yr);
     for (const r of anData.rows) {
-      if (r.incTotal || r.totalExp || r.hasSnap) {
-        aRows.push([Number(yr), MONTHS_RU[r.month - 1], r.incTotal, r.incSalary, r.incVat, r.totalExp, r.netMonth, r.endBalance ?? '', r.handRub ?? '', r.handTotal ?? '', r.diffRub ?? '']);
+      if (r.incTotal || r.totalExp || r.netExp || r.hasSnap) {
+        aRows.push([Number(yr), MONTHS_RU[r.month - 1], r.incTotal, r.incSalary, r.incVat, r.netExp, r.returnsTotal || 0, r.netMonth, r.endBalance ?? '', r.handRub ?? '', r.handTotal ?? '', r.diffRub ?? '']);
       }
     }
   }
@@ -7570,6 +7570,9 @@ function buildAnalyticsYearData(yearStr) {
     const mandatory = b ? b.mandatoryTotal : 0;
     const everyday = b ? b.expensesTotal : 0;
     const firmOther = b ? (b.firmOtherTotal || 0) : 0;
+    const returnsFirm = b ? (b.returnsFirm || 0) : 0;
+    const returnsShop = b ? (b.returnsShop || 0) : 0;
+    const returnsTotal = round2(returnsFirm + returnsShop);
     const totalExp = b ? b.allExpensesTotal : 0;
     const netExp = b ? round2(b.mandatoryTotal + b.netExpenses + firmOther) : 0;
     const netMonth = b ? b.netMonth : 0;
@@ -7595,7 +7598,7 @@ function buildAnalyticsYearData(yearStr) {
     rows.push({
       month: m, ym,
       incTotal, incVat, incSalary, effIncome,
-      budInflow, mandatory, everyday, firmOther, totalExp, netExp, netMonth, endBalance,
+      budInflow, mandatory, everyday, firmOther, returnsFirm, returnsShop, returnsTotal, totalExp, netExp, netMonth, endBalance,
       hasSnap: !!snapPack, snapCount: snapCountByYm[ym] || 0,
       snapNum, snapDate, handRub, handFx, handTotal,
       diffRub, diffTotal
@@ -7625,6 +7628,7 @@ function renderAnalytics() {
   const totMand = round2(rows.reduce((a, r) => a + r.mandatory, 0));
   const totEvery = round2(rows.reduce((a, r) => a + r.everyday, 0));
   const totFirmOth = round2(rows.reduce((a, r) => a + (r.firmOther || 0), 0));
+  const totReturns = round2(rows.reduce((a, r) => a + (r.returnsTotal || 0), 0));
   const totExp = round2(rows.reduce((a, r) => a + r.totalExp, 0));
   const totNetExp = round2(rows.reduce((a, r) => a + r.netExp, 0));
   const totNetBud = round2(rows.reduce((a, r) => a + r.netMonth, 0));
@@ -7641,7 +7645,7 @@ function renderAnalytics() {
   // --- CHART 1: Monthly Incomes vs Expenses vs Net (grouped bars + line) ---
   const c1Step = 66, c1PadL = 38, c1PadR = 30, c1PadT = 28, c1PadB = 34, c1H = 220;
   const c1W = Math.max(760, c1PadL + c1PadR + 12 * c1Step);
-  const c1Vals = rows.flatMap(r => [r.effIncome, r.totalExp, r.netMonth, 0]);
+  const c1Vals = rows.flatMap(r => [r.effIncome, r.netExp, r.netMonth, 0]);
   const c1Min = Math.min(...c1Vals, 0);
   const c1Max = Math.max(...c1Vals, 100000);
   const c1Span = Math.max(c1Max - c1Min, 100000);
@@ -7657,11 +7661,11 @@ function renderAnalytics() {
     const bw = 15;
     const incTop = c1Y(Math.max(0, r.effIncome));
     const incH = Math.max(0, c1ZeroY - incTop);
-    const expTop = c1Y(Math.max(0, r.totalExp));
+    const expTop = c1Y(Math.max(0, r.netExp));
     const expH = Math.max(0, c1ZeroY - expTop);
     const netY = c1Y(r.netMonth);
     const netLblY = r.netMonth >= 0 ? Math.max(c1PadT - 4, netY - 9) : Math.min(c1H - c1PadB - 2, netY + 14);
-    const tip = `${MONTHS_RU[i]} ${yr}\nДоходы: ${fmtRub(r.effIncome)}\nРасходы: ${fmtRub(r.totalExp)}\nИтог месяца: ${r.netMonth>=0?'+':''}${fmtRub(r.netMonth)}`;
+    const tip = `${MONTHS_RU[i]} ${yr}\nДоходы: ${fmtRub(r.effIncome)}\nРасходы (чистые): ${fmtRub(r.netExp)}${r.returnsTotal ? ` (возвр. −${fmtRub(r.returnsTotal)})` : ''}\nИтог месяца: ${r.netMonth>=0?'+':''}${fmtRub(r.netMonth)}`;
     return `<g class="an-pt" data-an1-idx="${i}">
       <title>${esc(tip)}</title>
       <rect x="${(cx - c1Step / 2).toFixed(1)}" y="0" width="${c1Step}" height="${c1H}" fill="transparent"/>
@@ -7801,7 +7805,8 @@ function renderAnalytics() {
     const ySal = round2(Array.from({ length: 12 }, (_, i) => getIncomeMonthSalary(y, i + 1)).reduce((a, b) => a + b, 0));
     const hasB = !!(STATE.db.budget && STATE.db.budget[y]);
     const bMs = hasB ? computeBudgetYear(y) : null;
-    const yExp = bMs ? round2(bMs.reduce((a, x) => a + x.allExpensesTotal, 0)) : null;
+    const yRet = bMs ? round2(bMs.reduce((a, x) => a + (x.returnsFirm || 0) + (x.returnsShop || 0), 0)) : 0;
+    const yExp = bMs ? round2(bMs.reduce((a, x) => a + x.mandatoryTotal + x.netExpenses + (x.firmOtherTotal || 0), 0)) : null;
     const yEndBal = bMs ? bMs[11].endBalance : null;
     const ySnaps = allSnaps.filter(s => String(s.date).startsWith(y + '-'));
     const yLastSnap = ySnaps.length ? ySnaps[ySnaps.length - 1] : null;
@@ -7814,7 +7819,7 @@ function renderAnalytics() {
         yDiff = round2((basis === 'total' ? yCap.totalNet : yCap.rub) - bAtSnap);
       }
     }
-    return { y, yInc, yVat, ySal, ySalPct: yInc > 0 ? (ySal / yInc * 100) : 0, yExp, yEndBal, yCap, yLastSnap, yDiff };
+    return { y, yInc, yVat, ySal, ySalPct: yInc > 0 ? (ySal / yInc * 100) : 0, yExp, yRet, yEndBal, yCap, yLastSnap, yDiff };
   }).reverse();
 
   $('mainView').innerHTML = `
@@ -7838,10 +7843,10 @@ function renderAnalytics() {
         <div class="kval money pos">${fmtRub(totIncAll)}</div>
         <div class="ksub">${totSalary ? `Зарплата: ${fmtRub(totSalary)} (${salaryPct.toFixed(1)}%)` : `Ср. ${fmtRub(totIncAll/activeMonths)}/мес`}${totIncVat ? ` • в т.ч. НДС: ${fmtRub(totIncVat)}` : ''}</div>
       </div>
-      <div class="kpi">
-        <div class="klbl">Расходы за ${esc(yr)} (Бюджет)</div>
-        <div class="kval money neg">${hasBudget ? fmtRub(totExp) : '—'}</div>
-        <div class="ksub">${hasBudget ? `Обяз. ${fmtRub(totMand)} + Повс. ${fmtRub(totEvery)}${totFirmOth ? ` + Фирма ${fmtRub(totFirmOth)}` : ''}` : 'Нет данных Бюджета за этот год'}</div>
+      <div class="kpi" title="Чистые расходы за год: Обязательные + Повседневные + Фирма − Возвраты (Стройрек и магазины)">
+        <div class="klbl">Расходы за ${esc(yr)} (чистые)</div>
+        <div class="kval money neg">${hasBudget ? fmtRub(totNetExp) : '—'}</div>
+        <div class="ksub">${hasBudget ? `Обяз. ${fmtRub(totMand)} + Повс. ${fmtRub(totEvery)}${totFirmOth ? ` + Фирма ${fmtRub(totFirmOth)}` : ''}${totReturns ? ` − Возвр. ${fmtRub(totReturns)}` : ''}` : 'Нет данных Бюджета за этот год'}</div>
       </div>
       <div class="kpi">
         <div class="klbl">Остаток Бюджета (${esc(yr)})</div>
@@ -7888,7 +7893,7 @@ function renderAnalytics() {
         <div class="ctitle">📊 Доходы vs Расходы vs Итог месяца (${esc(yr)})</div>
         <div style="font-size:12px;display:flex;flex-wrap:wrap;gap:10px">
           <span style="color:#10b981;font-weight:700">▮ Все доходы</span>
-          <span style="color:#f87171;font-weight:700">▮ Расходы</span>
+          <span style="color:#f87171;font-weight:700">▮ Расходы (чистые)</span>
           <span style="color:#3b82f6;font-weight:700">● Итог месяца (Бюджет)</span>
         </div>
       </div>
@@ -7915,8 +7920,8 @@ function renderAnalytics() {
               <th>Месяц</th>
               <th class="tr">Все доходы</th>
               <th class="tr">Зарплата (Пок.+ЗП)</th>
-              <th class="tr">Расходы</th>
-              <th class="tr" title="Доходы месяца минус все расходы за этот месяц">Итог мес.</th>
+              <th class="tr" title="Чистые расходы месяца: Обязательные + Повседневные + Покупки фирмы − Возвраты (Стройрек и магазины)">Расходы (чистые)</th>
+              <th class="tr" title="Все доходы месяца минус чистые расходы за этот месяц">Итог мес.</th>
               <th class="tr" title="Расчётный остаток в Бюджете на конец месяца">Остаток Бюджета</th>
               <th class="tr" title="Фактические рублёвые счета в последнем снимке месяца (за выч. долга)">Рубли на руках</th>
               <th class="tr" title="Весь капитал (рубли + валюта по курсу) в последнем снимке месяца">Весь капитал</th>
@@ -7934,7 +7939,7 @@ function renderAnalytics() {
                 <td class="b">${MONTHS_RU[r.month - 1]}</td>
                 <td class="tr money" title="${r.incVat ? `Включая Компенсацию НДС: ${fmtRub(r.incVat)}` : ''}">${r.incTotal ? fmtNum(r.incTotal) : '<span class="mut">—</span>'}</td>
                 <td class="tr money" style="color:var(--pri)">${r.incSalary ? fmtNum(r.incSalary) : '<span class="mut">—</span>'}</td>
-                <td class="tr money">${r.totalExp ? fmtNum(r.totalExp) : '<span class="mut">—</span>'}</td>
+                <td class="tr money" title="${r.returnsTotal ? `Полные: ${fmtRub(r.totalExp)} − Возвраты: ${fmtRub(r.returnsTotal)}` : ''}">${(r.netExp || r.totalExp) ? fmtNum(r.netExp) : '<span class="mut">—</span>'}</td>
                 <td class="tr money b ${r.netMonth>0?'pos':(r.netMonth<0?'neg':'mut')}">${hasBudget && (r.budInflow || r.totalExp) ? ((r.netMonth>0?'+':'') + fmtNum(r.netMonth)) : '—'}</td>
                 <td class="tr money b ${r.endBalance!==null && r.endBalance<0?'neg':''}">${r.endBalance !== null ? fmtNum(r.endBalance) : '—'}</td>
                 <td class="tr money b ${r.handRub!==null && r.handRub<0?'neg':'pos'}" title="${r.hasSnap ? `Снимок #${r.snapNum} от ${fmtFullDateRu(r.snapDate)}${r.snapCount>1?` (всего снимков в мес.: ${r.snapCount})`:''}` : ''}">${r.hasSnap ? `${fmtNum(r.handRub)}<div class="mut" style="font-size:10px;font-weight:500">${esc(fmtShortDateRu(r.snapDate))} #${r.snapNum}</div>` : '<span class="mut">—</span>'}</td>
@@ -7946,7 +7951,7 @@ function renderAnalytics() {
               <td class="b">Итого за ${esc(yr)}</td>
               <td class="tr b money pos">${fmtNum(totIncAll)}</td>
               <td class="tr b money" style="color:var(--pri)">${fmtNum(totSalary)}</td>
-              <td class="tr b money neg">${hasBudget ? fmtNum(totExp) : '—'}</td>
+              <td class="tr b money neg" title="${totReturns ? `Полные: ${fmtRub(totExp)} − Возвраты: ${fmtRub(totReturns)}` : ''}">${hasBudget ? fmtNum(totNetExp) : '—'}</td>
               <td class="tr b money ${totNetBud>=0?'pos':'neg'}">${hasBudget ? ((totNetBud>=0?'+':'') + fmtNum(totNetBud)) : '—'}</td>
               <td class="tr b money">${yearEndBudBal !== null ? fmtNum(yearEndBudBal) : '—'}</td>
               <td class="tr b money pos">${lastSnapRow ? fmtNum(lastSnapRow.handRub) : '—'}</td>
@@ -7957,7 +7962,7 @@ function renderAnalytics() {
               <td class="b">Среднее / мес. (${activeMonths} м.)</td>
               <td class="tr money">${fmtNum(totIncAll / activeMonths)}</td>
               <td class="tr money b" style="color:var(--pri)">${fmtNum(totSalary / activeMonths)} <span class="mut" style="font-size:11px">(${salaryPct.toFixed(1)}%)</span></td>
-              <td class="tr money">${hasBudget ? fmtNum(totExp / activeMonths) : '—'}</td>
+              <td class="tr money">${hasBudget ? fmtNum(totNetExp / activeMonths) : '—'}</td>
               <td class="tr money ${totNetBud>=0?'pos':'neg'}">${hasBudget ? ((totNetBud>=0?'+':'') + fmtNum(totNetBud / activeMonths)) : '—'}</td>
               <td colspan="4" class="mut" style="font-size:11.5px">${totIncVat ? `В т.ч. Компенсация НДС: <b class="money">${fmtRub(totIncVat)}</b> (ср. ${fmtRub(totIncVat/activeMonths)}/мес)` : ''}</td>
             </tr>
@@ -7985,7 +7990,7 @@ function renderAnalytics() {
       </div>
 
       <div class="card">
-        <div class="chead"><div class="ctitle">💸 Топ статей расходов (${esc(yr)})</div></div>
+        <div class="chead"><div class="ctitle">💸 Топ статей расходов (${esc(yr)})</div>${totReturns ? `<div class="mut" style="font-size:11.5px">Полные ${fmtRub(totExp)} − возвр. ${fmtRub(totReturns)} = <b>${fmtRub(totNetExp)}</b></div>` : ''}</div>
         <div class="an-bars">
           ${expBreakdown.length ? expBreakdown.map(([nm, val], idx) => {
             const pct = totExp > 0 ? (val / totExp * 100) : 0;
@@ -8013,7 +8018,7 @@ function renderAnalytics() {
               <th class="tr">Все доходы</th>
               <th class="tr">Зарплата (Пок.+ЗП)</th>
               <th class="tr">В т.ч. НДС</th>
-              <th class="tr">Расходы (Бюдж.)</th>
+              <th class="tr" title="Чистые расходы за год за вычетом возвратов Стройрек и магазинов">Расходы (чистые)</th>
               <th class="tr">Остаток Бюджета</th>
               <th class="tr">Рубли (посл. снимок)</th>
               <th class="tr">Весь капитал</th>
@@ -8027,7 +8032,7 @@ function renderAnalytics() {
                 <td class="tr money b pos">${fmtRub(r.yInc)}</td>
                 <td class="tr money" style="color:var(--pri)">${r.ySal ? `${fmtRub(r.ySal)} <span class="mut" style="font-size:11px">(${r.ySalPct.toFixed(1)}%)</span>` : '<span class="mut">—</span>'}</td>
                 <td class="tr money" style="color:var(--amb)">${r.yVat ? fmtRub(r.yVat) : '<span class="mut">—</span>'}</td>
-                <td class="tr money">${r.yExp !== null ? fmtRub(r.yExp) : '<span class="mut">—</span>'}</td>
+                <td class="tr money" title="${r.yRet ? `С учётом вычета возвратов: −${fmtRub(r.yRet)}` : ''}">${r.yExp !== null ? fmtRub(r.yExp) : '<span class="mut">—</span>'}</td>
                 <td class="tr money b ${r.yEndBal!==null?(r.yEndBal>=0?'pos':'neg'):'mut'}">${r.yEndBal !== null ? fmtRub(r.yEndBal) : '—'}</td>
                 <td class="tr money b">${r.yCap ? fmtRub(r.yCap.rub) : '<span class="mut">—</span>'}</td>
                 <td class="tr money b pos">${r.yCap ? fmtRub(r.yCap.totalNet) : '<span class="mut">—</span>'}</td>
@@ -8058,7 +8063,7 @@ function renderAnalytics() {
       <span style="display:flex;flex-wrap:wrap;gap:6px 14px">
         <span>Доходы: <b class="money pos">${fmtRub(r.effIncome)}</b></span>
         ${r.incSalary ? `<span>Зарплата: <b class="money" style="color:var(--pri)">${fmtRub(r.incSalary)}</b></span>` : ''}
-        <span>Расходы: <b class="money neg">${fmtRub(r.totalExp)}</b></span>
+        <span>Расходы (чистые): <b class="money neg">${fmtRub(r.netExp)}</b>${r.returnsTotal ? ` <span class="mut" style="font-size:11px">(возвр. −${fmtRub(r.returnsTotal)})</span>` : ''}</span>
         <span>Итог мес.: <b class="money ${r.netMonth>=0?'pos':'neg'}">${r.netMonth>=0?'+':''}${fmtRub(r.netMonth)}</b></span>
         ${r.incVat ? `<span style="color:var(--amb)">в т.ч. НДС: <b class="money">${fmtRub(r.incVat)}</b></span>` : ''}
       </span>`;
@@ -10067,7 +10072,7 @@ function renderSettings() {
   $('mainView').innerHTML = `
     <div class="phead">
       <div>
-        <div class="ptitle">⚙️ Настройки, автономность и защита <span class="bdg bdg-b" style="vertical-align:middle">v4.20</span></div>
+        <div class="ptitle">⚙️ Настройки, автономность и защита <span class="bdg bdg-b" style="vertical-align:middle">v4.21</span></div>
         <div class="mut" style="font-size:12px">Локальная работа без интернета, облако Dropbox, экспорт Excel и смена мастер-пароля</div>
       </div>
     </div>
